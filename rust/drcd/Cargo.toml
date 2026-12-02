@@ -1,0 +1,11 @@
+[package]
+name = "drcd"
+version = "0.1.0"
+edition = "2021"
+description = "Monolito Rust para DRC (Wii U GamePad): captura Wayland+GPU, audio PipeWire, uinput y transporte libdrc"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"

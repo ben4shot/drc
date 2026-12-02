@@ -12,7 +12,8 @@ python3 "$ROOT/drchost/patch_x264_drc.py" --apply --src-dir "$B" >/dev/null
 cd "$B"
 make distclean >/dev/null 2>&1 || true
 ./configure --prefix="$ROOT/build_local/prefix" --enable-shared --enable-static --enable-pic --disable-cli
-grep -q '^#define HAVE_MMX 1' config.h || { echo "x264 se configuró sin ensamblador; revisa nasm." >&2; exit 1; }
+# x86 usa nasm (HAVE_MMX); ARM usa el ensamblador del compilador (HAVE_NEON)
+grep -qE '^#define HAVE_(MMX|NEON) 1' config.h || { echo "x264 se configuró sin ensamblador (x86: revisa nasm)." >&2; exit 1; }
 make -j"$(nproc)"
 make install
 echo "OK: x264 con ensamblador en $ROOT/build_local/prefix/lib"

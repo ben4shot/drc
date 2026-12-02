@@ -17,6 +17,7 @@
 #include "pad_status.h"
 #include "ctl_fifo.h"
 #include "pen_pressure.h"
+#include <cstring>
 #include "frame_reader.h"
 #include "video_socket.h"
 #include "uinput_dev.h"
@@ -236,13 +237,28 @@ int main(int argc, char* argv[]) {
 
     drc_stream::FrameReader reader(video_fd);
     uint64_t reported_resyncs = 0;
+    // DRC_SALTAR_IGUALES (por defecto 1): un fotograma idéntico al anterior no se entrega a libdrc. El compositor
+    // vuelve a dibujar la salida del mando aunque nada cambie (Hyprland: ~45-60 fps con la pantalla quieta) y cada
+    // entrega costaba una codificación completa en x264; sin fotograma nuevo libdrc manda su relleno P_Skip
+    // (DRC_IDLE_FILLER) y luego afina la imagen quieta (DRC_REFINE_TICKS).
+    const char* saltar_env = getenv("DRC_SALTAR_IGUALES");
+    const bool saltar_iguales = !(saltar_env && saltar_env[0] == '0');
+    std::vector<uint8_t> anterior;
+    uint64_t saltados = 0;
     while (g_running.load() && reader.Next(frame_buf)) {
         {   // diagnóstico: cuántos fotogramas empujados difieren del anterior (muestra de 1 de cada 61 bytes)
             uint64_t h = 1469598103934665603ULL;
             for (size_t i = 0; i < frame_buf.size(); i += 61) h = (h ^ frame_buf[i]) * 1099511628211ULL;
             if (h != last_frame_hash) { frames_changed++; last_frame_hash = h; }
         }
-        streamer.PushNativeVidFrame(&frame_buf);
+        bool igual = saltar_iguales && anterior.size() == frame_buf.size() &&
+                     std::memcmp(anterior.data(), frame_buf.data(), frame_buf.size()) == 0;
+        if (igual) {
+            saltados++;
+        } else {
+            if (saltar_iguales) anterior = frame_buf;
+            streamer.PushNativeVidFrame(&frame_buf);
+        }
         total_frames++;
         frames_since_report++;
 
@@ -252,7 +268,7 @@ int main(int argc, char* argv[]) {
             double fps = (frames_since_report * 1000.0) / elapsed_ms;
             std::cout << "[drc_stream] Pushed " << total_frames << " frames ("
                       << std::fixed << std::setprecision(1) << fps << " fps, cambian " << frames_changed << ", "
-                      << (reader.is_y4m() ? "y4m" : "raw") << ", resyncs="
+                      << (reader.is_y4m() ? "y4m" : "raw") << ", iguales saltados " << saltados << ", resyncs="
                       << reader.resyncs() << ")" << std::endl;
             if (reader.resyncs() != reported_resyncs) {
                 std::cerr << "[drc_stream] ¡Desfase en el flujo de captura! Realineado ("
@@ -262,6 +278,7 @@ int main(int argc, char* argv[]) {
             last_report_time = now;
             frames_since_report = 0;
             frames_changed = 0;
+            saltados = 0;
         }
 
         if (!is_live_pipe) {

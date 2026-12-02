@@ -99,7 +99,8 @@ pc_audio_setup() {   # [default]
     fi
     cat > "${CONF_DIR}/capture_audio.sh" <<AUD
 #!/bin/sh
-exec runuser -u ${DESKTOP_USER} -- env XDG_RUNTIME_DIR=${PC_RUNTIME} \\
+# Prioridad normal: start_drc.sh lo lanza con chrt -f y en el POCO F3 pw-record moría con SIGKILL al empezar (sin audio)
+exec chrt -o 0 runuser -u ${DESKTOP_USER} -- env XDG_RUNTIME_DIR=${PC_RUNTIME} \\
     pw-record ${target} -P '{ stream.capture.sink = true }' --format s16 --rate 48000 --channels 2 --latency 10ms --raw -
 AUD
     chmod +x "${CONF_DIR}/capture_audio.sh"

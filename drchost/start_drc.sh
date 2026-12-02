@@ -422,6 +422,7 @@ cleanup() {
     [ "${KIOSK}" = "1" ] && { pkill -TERM -x cage 2>/dev/null || true; python3 "${SCRIPT_DIR}/drc_ap.py" --stop-kiosk >/dev/null 2>&1 || true; }
     pkill -INT -f "wf-recorder" 2>/dev/null || true
     pkill -INT -f "ffmpeg.*kmsgrab" 2>/dev/null || true
+    pkill -INT -x "drcd" 2>/dev/null || true
     pkill -INT -f "drc_stream" 2>/dev/null || true
     pkill -INT -f "arecord" 2>/dev/null || true
     # drc_stream lee el TSF del firmware mientras transmite: si hostapd se termina antes de
@@ -437,6 +438,7 @@ cleanup() {
         [ "$i" -eq 10 ] && { pkill -9 -f "wf-recorder" 2>/dev/null || true; }
         sleep 0.1
     done
+    pkill -9 -x "drcd" 2>/dev/null || true
     pkill -9 -f "drc_stream" 2>/dev/null || true
     for i in $(seq 1 20); do
         pgrep -f "drc_stream" >/dev/null || break
@@ -457,6 +459,7 @@ cleanup() {
     pkill -9 -x "wiiu-wm" 2>/dev/null || true
     pkill -9 -f "wf-recorder" 2>/dev/null || true
     pkill -9 -f "ffmpeg.*kmsgrab" 2>/dev/null || true
+    pkill -9 -x "drcd" 2>/dev/null || true
     pkill -9 -f "drc_stream" 2>/dev/null || true
     pkill -9 -f "arecord" 2>/dev/null || true
     pkill -9 -f "drc_ap.py" 2>/dev/null || true
@@ -662,28 +665,39 @@ DRC_STREAM_ARGS="--dest 192.168.1.11 --mode ${MODE} --fps ${FPS}"
 # Hyprland asigna el táctil y el lápiz al monitor del mando (hypr_map_touch): su lienzo es solo el del mando. Sin
 # esto, drc_stream usa el de la Pi (2774x1080, mando a la derecha de 1920) y el toque cae fuera de sitio.
 [ "${HYPR_EXTENDED}" = "1" ] && DRC_STREAM_ARGS+=" --canvas-w 854 --canvas-h 480"
-if [ "${USE_WM_CAPTURE}" = "1" ]; then
+DRC_AFF=""
+[ -n "${DRC_CPU_AFFINITY:-}" ] && DRC_AFF="taskset -c ${DRC_CPU_AFFINITY}"
+DRCD_BIN="${SCRIPT_DIR}/../build_local/prefix/bin/drcd"
+USING_DRCD=0
+if [ "${DRC_USE_DRCD:-1}" = "1" ] && [ "${HYPR_EXTENDED}" = "1" ] && [ -x "${DRCD_BIN}" ]; then
+    USING_DRCD=1
+    echo "[drc] Usando monolito Rust: ${DRCD_BIN} (salida=${HYPR_OUTPUT:-DRC-1}, audio=drc-gamepad)"
+    XDG_RUNTIME_DIR="${PC_RUNTIME}" WAYLAND_DISPLAY="${PC_WAYLAND:-wayland-1}" \
+        "${DRCD_BIN}" --conf "${DRC_CONF_FILE}" --dest 192.168.1.11 --mode "${MODE}" --fps "${FPS}" \
+        --output "${HYPR_OUTPUT:-DRC-1}" --touch-mode "${DRC_TOUCH_MODE:-pointer}" \
+        --pw-target "drc-gamepad" &
+elif [ "${USE_WM_CAPTURE}" = "1" ]; then
     # Captura directa: drc_stream conecta al WM (sin tubería de vídeo)
     RT=""
     [ "${DRC_RT_PRIO}" != "0" ] && RT="chrt -f ${DRC_RT_PRIO}"
     if [ "${AUDIO}" = "aux" ]; then
-        ${RT} ${DRC_STREAM_BIN} ${DRC_STREAM_ARGS} --video-socket "${VIDEO_SOCKET}" &
+        ${DRC_AFF} ${RT} ${DRC_STREAM_BIN} ${DRC_STREAM_ARGS} --video-socket "${VIDEO_SOCKET}" &
     elif [ "${DRC_RT_PRIO}" != "0" ]; then
-        ${RT} ${DRC_STREAM_BIN} ${DRC_STREAM_ARGS} --video-socket "${VIDEO_SOCKET}" --audio-fd 4 4< <(chrt -f "${DRC_RT_PRIO}" ${AUDIO_CAPTURE_CMD}) &
+        ${DRC_AFF} ${RT} ${DRC_STREAM_BIN} ${DRC_STREAM_ARGS} --video-socket "${VIDEO_SOCKET}" --audio-fd 4 4< <(chrt -f "${DRC_RT_PRIO}" ${AUDIO_CAPTURE_CMD}) &
     else
-        ${DRC_STREAM_BIN} ${DRC_STREAM_ARGS} --video-socket "${VIDEO_SOCKET}" --audio-fd 4 4< <(${AUDIO_CAPTURE_CMD}) &
+        ${DRC_AFF} ${DRC_STREAM_BIN} ${DRC_STREAM_ARGS} --video-socket "${VIDEO_SOCKET}" --audio-fd 4 4< <(${AUDIO_CAPTURE_CMD}) &
     fi
 elif [ "${AUDIO}" = "aux" ]; then
     if [ "${DRC_RT_PRIO}" != "0" ]; then
-        eval "${CAPTURE_CMD}" | chrt -f "${DRC_RT_PRIO}" ${DRC_STREAM_BIN} ${DRC_STREAM_ARGS} &
+        eval "${CAPTURE_CMD}" | ${DRC_AFF} chrt -f "${DRC_RT_PRIO}" ${DRC_STREAM_BIN} ${DRC_STREAM_ARGS} &
     else
-        eval "${CAPTURE_CMD}" | ${DRC_STREAM_BIN} ${DRC_STREAM_ARGS} &
+        eval "${CAPTURE_CMD}" | ${DRC_AFF} ${DRC_STREAM_BIN} ${DRC_STREAM_ARGS} &
     fi
 else
     if [ "${DRC_RT_PRIO}" != "0" ]; then
-        eval "${CAPTURE_CMD}" | chrt -f "${DRC_RT_PRIO}" ${DRC_STREAM_BIN} ${DRC_STREAM_ARGS} --audio-fd 4 4< <(chrt -f "${DRC_RT_PRIO}" ${AUDIO_CAPTURE_CMD}) &
+        eval "${CAPTURE_CMD}" | ${DRC_AFF} chrt -f "${DRC_RT_PRIO}" ${DRC_STREAM_BIN} ${DRC_STREAM_ARGS} --audio-fd 4 4< <(chrt -f "${DRC_RT_PRIO}" ${AUDIO_CAPTURE_CMD}) &
     else
-        eval "${CAPTURE_CMD}" | ${DRC_STREAM_BIN} ${DRC_STREAM_ARGS} --audio-fd 4 4< <(${AUDIO_CAPTURE_CMD}) &
+        eval "${CAPTURE_CMD}" | ${DRC_AFF} ${DRC_STREAM_BIN} ${DRC_STREAM_ARGS} --audio-fd 4 4< <(${AUDIO_CAPTURE_CMD}) &
     fi
 fi
 STREAM_PID=$!
@@ -699,7 +713,7 @@ if [ "${HOST_HYPR}" = "1" ]; then
     elif [ "${HYPR_NESTED}" = "1" ] && [ "${NESTED_TOUCH:-0}" = "1" ]; then :   # lo lleva touch2pointer
     elif [ "${HYPR_EXTENDED}" = "1" ] || [ "${HYPR_NESTED}" = "1" ]; then
         hypr_map_touch
-        if [ "${HYPR_EXTENDED}" = "1" ] && [ "${DRC_TOUCH_MODE}" = "pointer" ]; then
+        if [ "${USING_DRCD}" != "1" ] && [ "${HYPR_EXTENDED}" = "1" ] && [ "${DRC_TOUCH_MODE}" = "pointer" ]; then
             hypr_touch_pointer "${HYPR_OUTPUT}" || echo "${_t2p_err}" >&2
         fi
     elif [ "${MODE}" = "separate" ]; then hypr_ignore_touch; fi

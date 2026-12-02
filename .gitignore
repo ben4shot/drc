@@ -10,3 +10,4 @@ __pycache__/
 third_party/drc-hostap/conf/generated_*.conf
 config/generated_*
 config/drc.conf
+rust/*/target/
