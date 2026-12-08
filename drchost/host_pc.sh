@@ -477,3 +477,48 @@ hypr_nested_cleanup() {
     sleep 0.5; hypr_restore_session_env
     hypr_output_cleanup
 }
+
+
+# ---------------------------------------------------------------- alioth-inicio (POCO F3, B28)
+# Compositor propio en lugar de Hyprland: la salida DRC-1 la crea él mismo y no hay hyprctl. Si está corriendo
+# (su socket de control existe), las funciones hypr_* de arriba se reemplazan por estas; si no, se usan las de
+# Hyprland. Va al final para que estas definiciones pisen a las anteriores.
+ALIOTH_INICIO=0
+eval "$(declare -f hypr_detect | sed '1s/^hypr_detect/_hypr_detect_hyprland/')"
+eval "$(declare -f hypr_conf | sed '1s/^hypr_conf/_hypr_conf_hyprland/')"
+eval "$(declare -f hypr_output_setup | sed '1s/^hypr_output_setup/_hypr_output_setup_hyprland/')"
+eval "$(declare -f hypr_output_cleanup | sed '1s/^hypr_output_cleanup/_hypr_output_cleanup_hyprland/')"
+eval "$(declare -f hypr_restore_session_env | sed '1s/^hypr_restore_session_env/_hypr_restore_session_env_hyprland/')"
+
+alioth_msg() { pc_run env XDG_RUNTIME_DIR="${PC_RUNTIME}" /usr/local/bin/alioth-inicio msg "$@"; }
+
+hypr_detect() {
+    if [ -S "${PC_RUNTIME}/alioth-inicio.sock" ] && alioth_msg salidas >/dev/null 2>&1; then
+        ALIOTH_INICIO=1; HYPR_SIG="alioth-inicio"; HYPR_WL="wayland-1"
+        return 0
+    fi
+    _hypr_detect_hyprland
+}
+
+hypr_conf() { [ "${ALIOTH_INICIO}" = "1" ] && return 0; _hypr_conf_hyprland "$@"; }
+
+hypr_output_setup() {
+    [ "${ALIOTH_INICIO}" = "1" ] || { _hypr_output_setup_hyprland "$@"; return; }
+    local w="${DISPLAY_WIDTH:-854}" h="${DISPLAY_HEIGHT:-480}"
+    alioth_msg salida-crear "${HYPR_OUTPUT}" "${w}" "${h}" >/dev/null || return 1
+    cat > "${CONF_DIR}/capture_video.sh" <<VID
+#!/bin/sh
+exec runuser -u ${DESKTOP_USER} -- env XDG_RUNTIME_DIR=${PC_RUNTIME} WAYLAND_DISPLAY=${HYPR_WL} \\
+    wf-recorder -y -o ${HYPR_OUTPUT} -m yuv4mpegpipe -c rawvideo -x yuv420p -F scale=out_range=limited -f pipe:3 3>&1 1>&2
+VID
+    chmod +x "${CONF_DIR}/capture_video.sh"
+}
+
+# DRC-1 es la pantalla principal de la sesión: no se quita al cerrar drc
+hypr_output_cleanup() {
+    [ "${ALIOTH_INICIO}" = "1" ] || { _hypr_output_cleanup_hyprland "$@"; return; }
+    pkill -INT -x wf-recorder 2>/dev/null || true
+}
+
+# El compositor publica WAYLAND_DISPLAY y su propio DISPLAY (Xwayland) al arrancar
+hypr_restore_session_env() { [ "${ALIOTH_INICIO}" = "1" ] && return 0; _hypr_restore_session_env_hyprland "$@"; }
