@@ -159,6 +159,8 @@ struct Config {
     latido: bool,
     /// `--vincular`: emparejar el mando con estos símbolos antes de nada.
     vincular: Option<vincular::Simbolos>,
+    /// `--clave`: la de la red del mando al vincular; si no, una al azar.
+    clave: Option<String>,
     conf_path: Option<PathBuf>,
     /// Byte de (5,0x08): 00/01/02 apagan el LCD, ff lo deja encendido.
     pantalla: &'static str,
@@ -246,6 +248,7 @@ impl Config {
             escritorio: false,
             latido: true,
             vincular: None,
+            clave: None,
             conf_path: conf_usado,
             pantalla: "00",
             serve_ap: false,
@@ -289,6 +292,11 @@ impl Config {
                             format!("--vincular {s}: son 4 símbolos, p. ej. ♠♥♦♣ o 0123 (♠=0 ♥=1 ♦=2 ♣=3)")
                         })?);
                     }
+                }
+                "--clave" => {
+                    i += 1;
+                    let k = args.get(i).and_then(|k| vincular::leer_clave(k));
+                    cfg.clave = Some(k.ok_or("--clave: faltan las 64 cifras hexadecimales de la clave")?);
                 }
                 "--latido" => cfg.latido = true, // ya es lo normal; se acepta por compatibilidad
                 "--sin-latido" => cfg.latido = false,
@@ -406,7 +414,7 @@ impl Config {
                          Uso: drcd --estado | --parar | --interfaces [--json]   (sesión abierta y adaptadores Wi-Fi)\n\
                          Uso: drcd --encender   (enciende el GamePad que drcd dejó dormido, con --esperar en marcha y el Wi-Fi compartido)\n\
                          Uso: drcd --mando bateria | volumen [..] | brillo [..] | nfc [..] | ir [..]   (JSON para waybar)\n\
-                         Uso: drcd --vincular [♠♥♦♣|0123] [--solo-mando] [--iface wlan0]   (empareja el GamePad; con --solo-mando sigue como control)\n\
+                         Uso: drcd --vincular [♠♥♦♣|0123] [--clave HEX64] [--solo-mando] [--iface wlan0]   (empareja el GamePad, con una clave Wi-Fi al azar si no se da; con --solo-mando sigue como control)\n\
                          Uso: drcd --esperar | --instalar-servicio  (--solo-mando | --escritorio [modo])   (abre la sesión al pulsar POWER en el GamePad; como servicio, también tras reiniciar)\n\
                          Uso: drcd --quitar-servicio\n\
                          Uso: drcd --reservar-wifi | --liberar-wifi [--iface wlan0]   (NetworkManager deja de usar ese adaptador, o vuelve a usarlo)\n\
@@ -430,6 +438,9 @@ impl Config {
         }
         if cfg.escritorio && !matches!(cfg.mode.as_str(), "extended" | "mirror" | "separate") {
             return Err(format!("--escritorio {}: usa extended, mirror o separate", cfg.mode));
+        }
+        if cfg.clave.is_some() && cfg.vincular.is_none() {
+            return Err("--clave solo vale con --vincular".into());
         }
         if (cfg.esperar || cfg.servicio == Some(true)) && (!(cfg.solo_mando || cfg.escritorio) || cfg.vincular.is_some()) {
             return Err("--esperar y --instalar-servicio van con --solo-mando o --escritorio [modo]".into());
@@ -628,7 +639,7 @@ fn main() {
             eprintln!("[drcd] Vincular necesita root: ejecútalo con sudo.");
             std::process::exit(1);
         }
-        match vincular::vincular(&cfg.ap_cfg, simbolos, cfg.conf_path.as_deref(), &RUNNING) {
+        match vincular::vincular(&cfg.ap_cfg, simbolos, cfg.clave.as_deref(), cfg.conf_path.as_deref(), &RUNNING) {
             Ok(Some(_)) if cfg.serve_ap => {
                 cfg.ap_cfg.conf.remove("WIFI_VINCULACION");
                 cfg.ap_cfg.resolver_red();

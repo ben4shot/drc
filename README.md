@@ -105,6 +105,7 @@ sudo build_local/prefix/bin/drcd --reservar-wifi    # --liberar-wifi lo deshace
 
 ```bash
 sudo build_local/prefix/bin/drcd --vincular ♠♥♦♣                # o 0123; sin símbolos, ♠♠♠♠
+sudo build_local/prefix/bin/drcd --vincular ♠♥♦♣ --clave CLAVE  # con esa clave Wi-Fi (64 cifras hex); si no, una al azar
 sudo build_local/prefix/bin/drcd --vincular ♠♥♦♣ --solo-mando   # y sigue como control
 ```
 

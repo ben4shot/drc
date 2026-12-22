@@ -88,7 +88,8 @@ pub fn resolver_mac_ap(
     (MAC_DE_RESERVA.into(), None)
 }
 
-pub(crate) fn psk_de_conf(m: &HashMap<String, String>) -> String {
+/// Sin una red guardada. La fija es la de las vinculaciones de `drc_ap.py`; `--vincular` ya no la usa.
+fn psk_de_conf(m: &HashMap<String, String>) -> String {
     m.get("WIFI_WPA_PSK")
         .cloned()
         .unwrap_or_else(|| "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff".into())
@@ -420,6 +421,11 @@ pub static RECIEN_ELEGIDO: AtomicU32 = AtomicU32::new(0);
 
 const CONF_HOSTAPD: &str = "/tmp/drc_conf/generated_ap_normal.conf";
 
+/// Solo para root: lleva la clave de la red.
+fn escribir_conf_hostapd(cfg: &ApConfig) -> Result<(), String> {
+    crate::vincular::escribir_privado(Path::new(CONF_HOSTAPD), render_hostapd_conf(cfg).as_bytes())
+}
+
 fn lanzar_hostapd(cfg: &ApConfig) -> Result<Child, String> {
     Command::new(&cfg.hostapd_bin)
         .arg(CONF_HOSTAPD)
@@ -495,8 +501,7 @@ impl ApGuard {
 
         let cfg = &cfg;
         let _ = fs::create_dir_all("/tmp/drc_conf");
-        fs::write(CONF_HOSTAPD, render_hostapd_conf(cfg))
-            .map_err(|e| format!("No se pudo escribir {CONF_HOSTAPD}: {e}"))?;
+        escribir_conf_hostapd(cfg)?;
 
         run_quiet("iw", &["reg", "set", &cfg.regdom]);
         run_quiet("ip", &["link", "set", &cfg.iface, "down"]);
@@ -582,7 +587,7 @@ impl ApGuard {
         parar_hostapd(&mut self.hostapd);
         self.cfg.channel = canal;
         self.canal = canal;
-        fs::write(CONF_HOSTAPD, render_hostapd_conf(&self.cfg)).map_err(|e| format!("{CONF_HOSTAPD}: {e}"))?;
+        escribir_conf_hostapd(&self.cfg)?;
         run_quiet("ip", &["link", "set", &self.red.iface, "down"]);
         self.hostapd = lanzar_hostapd(&self.cfg)?;
         wowl::anotar_canal(canal);

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixDatagram;
 use std::os::unix::process::CommandExt;
@@ -36,6 +36,27 @@ pub fn leer_simbolos(texto: &str) -> Option<Simbolos> {
         })
         .collect::<Option<_>>()?;
     v.try_into().ok()
+}
+
+/// Clave WPA2 en bruto: 64 cifras hexadecimales, lo que guarda el mando.
+pub fn leer_clave(texto: &str) -> Option<String> {
+    let t = texto.trim().to_ascii_lowercase();
+    (t.len() == 64 && t.bytes().all(|b| b.is_ascii_hexdigit())).then_some(t)
+}
+
+/// La pedida con `--clave`, la de WIFI_WPA_PSK o una nueva al azar para cada vinculación.
+fn elegir_clave(pedida: Option<&str>, conf: &HashMap<String, String>) -> Result<String, String> {
+    if let Some(k) = pedida {
+        return leer_clave(k).ok_or_else(|| "--clave: son 64 cifras hexadecimales".into());
+    }
+    if let Some(k) = conf.get("WIFI_WPA_PSK").filter(|k| !k.trim().is_empty()) {
+        return leer_clave(k).ok_or_else(|| "WIFI_WPA_PSK en drc.conf: son 64 cifras hexadecimales".into());
+    }
+    let mut b = [0u8; 32];
+    fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .map_err(|e| format!("no se pudo generar la clave: {e}"))?;
+    Ok(b.iter().map(|x| format!("{x:02x}")).collect())
 }
 
 fn dibujar(s: Simbolos) -> String {
@@ -267,6 +288,7 @@ fn canal(conf: &HashMap<String, String>) -> u32 {
 pub fn vincular(
     cfg: &ApConfig,
     simbolos: Simbolos,
+    clave: Option<&str>,
     drc_conf: Option<&Path>,
     corriendo: &AtomicBool,
 ) -> Result<Option<String>, String> {
@@ -274,7 +296,7 @@ pub fn vincular(
     ap::comprobar_interfaz(iface)?;
     let d = derivar(&mac_base(cfg)?, simbolos)?;
     let canal = canal(&cfg.conf);
-    let psk = ap::psk_de_conf(&cfg.conf);
+    let psk = elegir_clave(clave, &cfg.conf)?;
     let trabajo = Path::new(DIR_TRABAJO);
     fs::create_dir_all(trabajo).map_err(|e| format!("no se pudo crear {DIR_TRABAJO}: {e}"))?;
 
@@ -415,6 +437,19 @@ pub fn vincular(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clave_pedida_de_conf_o_al_azar() {
+        let (a, b) = ("AB".repeat(32), "cd".repeat(32));
+        let conf = HashMap::from([("WIFI_WPA_PSK".to_string(), b.clone())]);
+        assert_eq!(elegir_clave(Some(&a), &conf).unwrap(), a.to_lowercase());
+        assert_eq!(elegir_clave(None, &conf).unwrap(), b);
+        let (x, y) = (elegir_clave(None, &HashMap::new()).unwrap(), elegir_clave(None, &HashMap::new()).unwrap());
+        assert!(leer_clave(&x).is_some() && x != y);
+        for mal in ["", "abcd", &"zz".repeat(32), &"é".repeat(32)] {
+            assert!(elegir_clave(Some(mal), &conf).is_err(), "{mal}");
+        }
+    }
 
     #[test]
     fn simbolos_en_cualquier_forma() {
