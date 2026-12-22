@@ -1,7 +1,8 @@
 # Encendido remoto (Wake-on-WLAN)
 
 Funciona en los dos sentidos con la consola: el mando enciende la Wii U (Inicio rápido) y la Wii U enciende el
-mando. Con `drc`, la primera dirección está resuelta; de la segunda ya se sabe la trama (abajo) y falta confirmarla en el mando.
+mando. Con `drc` también: `drcd --esperar` arranca con el POWER del mando y `drcd` enciende el mando dormido. Las dos
+confirmadas en el mando.
 
 ## Cómo se arma la trama de encendido (2026-12-21) [consola]
 
@@ -56,7 +57,8 @@ solo manda probes por todos los canales, sin la ráfaga.
 `drc-wake` arranca la sesión al ver esa ráfaga **o** un probe del mando vinculado, sin descifrar nada.
 
 `drcd --esperar` (`rust/drcd/src/espera.rs`) hace lo mismo sin Python, fijo en el canal de la última sesión
-(`/var/lib/drc/ultimo_canal`): ahí sale la ráfaga, y los probes pasan por todos. Sin confirmar aún en el mando.
+(`/var/lib/drc/ultimo_canal`): ahí sale la ráfaga, y los probes pasan por todos. Confirmado en el mando
+el 2026-12-22.
 
 Captura en el PC: `sudo python3 archivo/wowl_captura.py` (con la sesión parada).
 
@@ -112,10 +114,13 @@ Esto cierra lo que quedaba abierto:
 - Basta con tener UNA captura de encendido de esa pareja consola↔mando. Para que `drc` lo genere por sí mismo (sin
   captura previa) aún haría falta la clave WoWL de la vinculación actual; pero para encenderlo, el reenvío basta.
 
-Pendiente: integrar el reenvío en `drc` (emitir la trama guardada al arrancar la sesión) y ver cuánto dura en reposo
-la pareja antes de que el mando deje de responder al reenvío.
+Superado el 2026-12-21: `drcd` genera la trama con la clave de la vinculación, sin captura previa (arriba). Sin medir:
+cuánto tiempo sigue respondiendo el mando en reposo.
 
-## Lo que falta [mando]
+## Historial de la investigación (hasta el 2026-12-13) [mando]
+
+Se conserva por los datos del firmware. Las hipótesis sobre el MIC quedaron descartadas y el fallo era el byte 7 del
+cuerpo (ver «Cómo se arma la trama de encendido»).
 
 **2026-12-07:** el aviso del propio mando (ráfaga ToDS de `~/drc_capturas/wowl_mando.pcap`) **sí se descifra** con la
 clave de `(1,0x08)` y el nonce estándar de CCMP (prioridad 7, A2 = mando, PN = 1). Cuerpo: `00 d8:3a:dd:56:c5:00` + 18
@@ -131,9 +136,8 @@ ceros. El intento de la Pi fallaba porque ponía la MAC en el byte 15 del cuerpo
 
 `descifrar_ctr()` lee el cuerpo sin comprobar el MIC.
 
-Pendiente: probar la trama corregida contra el mando apagado. Si el mando comprueba el MIC en recepción, habrá que dar
-con su formato o copiar la ráfaga FromDS de la consola. Desde el POCO F3 además hace falta poder emitir: ath11k no
-tiene modo monitor.
+La trama corregida se probó el 2026-12-13 (ACK sin encenderse) y, ya con el byte de estado, encendió el mando el
+2026-12-21.
 
 ### Lo que dice el firmware de radio (`WIFI.bin`, 2026-12-07)
 - `wowl_pkt` es el iovar 0x9c (acción «set» 0x139, `WIFI.c` de Ghidra, sin nombre de función). Exige largo `0x19` y
@@ -186,7 +190,7 @@ estándar válido) y el mando responde con ACK y CTS, pero no se enciende. Dos h
 - Antes de dormir, LVC también activa el iovar `isobit` (`FUN_0001c184`), que no está en `WIFI.bin`: debe de estar en
   la ROM del chip, igual que la rutina CCMP de `0x814a54`. Sin la ROM no se puede ver cómo verifica la trama.
 
-### Volcar la ROM del chip de radio (pendiente, 2026-12-13)
+### Volcar la ROM del chip de radio (descartado: ya no hace falta)
 - LVC trae el controlador DHD de Broadcom con sus iovars de bus: `membytes` (leer y escribir memoria del chip por
   SDIO), `memsize`, `dump`, `vars`, `download`, `devreset`, `sleep`… Las cadenas están en `0xba282`–`0xba34d`, y la
   tabla de iovars las cita en `0xb36e4` (`dump`) y `0xb3bf0` (`membytes`).
