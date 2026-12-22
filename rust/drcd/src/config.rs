@@ -26,9 +26,15 @@ pub fn parse_conf_str(text: &str) -> HashMap<String, String> {
 }
 
 fn strip_quotes_and_comment(s: &str) -> String {
-    if s.starts_with('"') {
-        if let Some(end) = s[1..].find('"') {
-            return s[1..1 + end].to_string();
+    if let Some(dentro) = s.strip_prefix('"') {
+        // Como en la shell: \" \\ \$ y \` son ese carácter
+        let (mut v, mut c) = (String::new(), dentro.chars().peekable());
+        while let Some(ch) = c.next() {
+            match ch {
+                '"' => return v,
+                '\\' => v.push(c.next_if(|n| matches!(n, '"' | '\\' | '$' | '`')).unwrap_or('\\')),
+                _ => v.push(ch),
+            }
         }
     }
     if s.starts_with('\'') {
@@ -54,7 +60,15 @@ pub fn load_conf_file(path: &Path) -> Result<HashMap<String, String>, String> {
 
     let mut merged = HashMap::new();
     if let Some(plat) = main_cfg.get("DRC_PLATFORM").cloned() {
-        if !plat.is_empty() && plat != "auto" {
+        let plat = match plat.as_str() {
+            "auto" => {
+                let i = env::var("DRC_IFACE").ok().or_else(|| main_cfg.get("WIFI_IFACE").cloned()).unwrap_or_default();
+                let d = fs::read_link(format!("/sys/class/net/{i}/device/driver")).unwrap_or_default();
+                perfil_del_driver(&d.file_name().unwrap_or_default().to_string_lossy()).to_string()
+            }
+            _ => plat,
+        };
+        if !plat.is_empty() {
             let plat_path = path
                 .parent()
                 .unwrap_or_else(|| Path::new("."))
@@ -66,6 +80,10 @@ pub fn load_conf_file(path: &Path) -> Result<HashMap<String, String>, String> {
         }
     }
     merged.extend(main_cfg.drain());
+    // Ruta relativa = junto a drc.conf, se lance drcd desde donde se lance
+    if let Some(v) = merged.get_mut("WIFI_VINCULACION").filter(|v| !v.trim().is_empty()) {
+        *v = path.parent().unwrap_or_else(|| Path::new(".")).join(v.trim()).to_string_lossy().into_owned();
+    }
 
     // Propagar variables de transporte/codificador a libdrc sin pisar el entorno explícito
     for (k, v) in &merged {
@@ -83,14 +101,32 @@ pub fn load_conf_file(path: &Path) -> Result<HashMap<String, String>, String> {
     Ok(merged)
 }
 
-pub fn default_conf_path() -> Option<PathBuf> {
-    for p in ["/root/drc/config/drc.conf", "config/drc.conf"] {
-        let pb = PathBuf::from(p);
-        if pb.exists() {
-            return Some(pb);
-        }
+/// `DRC_PLATFORM=auto`: perfil de hardware según el driver de la interfaz.
+fn perfil_del_driver(driver: &str) -> &'static str {
+    match driver {
+        d if d.starts_with("rtw89") => "usb-rtw89",
+        d if d.starts_with("brcmfmac") => "rpi4-internal",
+        _ => "generic",
     }
-    None
+}
+
+pub fn default_conf_path() -> Option<PathBuf> {
+    let etc = PathBuf::from("/etc/drc/drc.conf");
+    std::iter::once(etc)
+        .chain(raices_repo().into_iter().map(|r| r.join("config/drc.conf")))
+        // Sin drc.conf propio, el ejemplo: es la configuración que funciona
+        .chain(raices_repo().into_iter().map(|r| r.join("config/drc.conf.example")))
+        .find(|p| p.exists())
+}
+
+/// Dónde puede estar el repo: /root/drc, el directorio actual y los que contienen al ejecutable
+/// (build_local/prefix/bin o rust/drcd/target/release), para poder lanzar drcd desde cualquier sitio.
+pub fn raices_repo() -> Vec<PathBuf> {
+    let mut v = vec![PathBuf::from("/root/drc"), PathBuf::from(".")];
+    if let Ok(exe) = env::current_exe() {
+        v.extend(exe.ancestors().skip(1).take(6).map(Path::to_path_buf));
+    }
+    v
 }
 
 #[cfg(test)]
@@ -98,17 +134,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn perfil_auto() {
+        assert_eq!(perfil_del_driver("rtw89_8852au_git"), "usb-rtw89");
+        assert_eq!(perfil_del_driver("brcmfmac"), "rpi4-internal");
+        assert_eq!(perfil_del_driver(""), "generic");
+    }
+
+    #[test]
     fn parses_shell_style_conf_with_inline_comments() {
         let txt = r#"
 # Comentario
-DRC_PLATFORM="pocof3-ath11k"
-WIFI_CHANNEL=161   # auto por alioth-wifi-channel
+DRC_PLATFORM="mi-equipo"
+WIFI_CHANNEL=161   # comentario
 DRC_SUBME=2
 DRC_FRAME_MAX=15000
 GAMEPAD_BINDS="HOME+X=close; HOME+A=launcher"
 "#;
         let m = parse_conf_str(txt);
-        assert_eq!(m.get("DRC_PLATFORM").unwrap(), "pocof3-ath11k");
+        assert_eq!(m.get("DRC_PLATFORM").unwrap(), "mi-equipo");
         assert_eq!(m.get("WIFI_CHANNEL").unwrap(), "161");
         assert_eq!(m.get("DRC_SUBME").unwrap(), "2");
         assert_eq!(m.get("DRC_FRAME_MAX").unwrap(), "15000");

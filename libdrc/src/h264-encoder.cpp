@@ -22,6 +22,7 @@
 // ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 // POSSIBILITY OF SUCH DAMAGE.
 
+#include <chrono>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -29,6 +30,7 @@
 #include <drc/internal/encoder-flags.h>
 #include <drc/internal/chunk-balance.h>
 #include <drc/internal/frame-cap.h>
+#include <drc/internal/idr-cap.h>
 #include <drc/internal/mb-constant.h>
 #include <drc/screen.h>
 #include <drc/types.h>
@@ -270,9 +272,11 @@ void H264Encoder::CreateEncoder() {
     param.rc.i_vbv_buffer_size = fmax > 0 ? (fmax * 8 / 1000) : drc::VbvBufferKbit(rate.vbv_kbps);
     param.rc.f_vbv_buffer_init = 0.9f;
     param.rc.i_qp_min = 4;
-    param.rc.i_qp_max = 40;
+    // Hasta 51: x264 recorta a este máximo también el QP forzado de los IDR, y con 40 un escritorio con mucho texto no
+    // baja de ~18 KB (idr-cap.h). Los P solo lo alcanzan si no caben en el VBV.
+    param.rc.i_qp_max = 51;
     if (getenv("DRC_QP_MIN") || getenv("DRC_QP_MAX")) {
-      drc::QpRangeFromEnv(getenv("DRC_QP_MIN"), getenv("DRC_QP_MAX") ? getenv("DRC_QP_MAX") : "40",
+      drc::QpRangeFromEnv(getenv("DRC_QP_MIN"), getenv("DRC_QP_MAX") ? getenv("DRC_QP_MAX") : "51",
                           &param.rc.i_qp_min, &param.rc.i_qp_max);
     }
     param.rc.i_aq_mode = rate.aq > 0.0 ? X264_AQ_VARIANCE : X264_AQ_NONE;
@@ -349,8 +353,43 @@ void H264Encoder::DestroyEncoder() {
   }
 }
 
+namespace {
+IdrCap& IdrCapInstance() {
+  // DRC_IDR_QP: QP propio para los IDR (más alto = IDR más pequeño). Los IDR de
+  // 20-30 KB en ráfaga son los que el GamePad no acepta y encadenan resync: DRC_IDR_MAX los acota (idr-cap.h).
+  static IdrCap cap = [] {
+    const char* e = getenv("DRC_IDR_QP");
+    int v = e ? atoi(e) : 0;
+    if (v < 10 || v > 51) v = 0;
+    const int max_bytes = IdrMaxFromEnv(getenv("DRC_IDR_MAX"));
+    if (v) fprintf(stderr, "[libdrc] idr_qp=%d idr_max=%d\n", v, max_bytes);
+    return IdrCap(v, max_bytes);
+  }();
+  return cap;
+}
+
+}  // namespace
+
 const H264ChunkArray& H264Encoder::Encode(const std::vector<byte>& frame,
                                           bool idr) {
+  IdrCap& cap = IdrCapInstance();
+  if (!idr) return EncodeOnce(frame, false, 0);
+  if (!cap.enabled()) return EncodeOnce(frame, true, cap.qp());
+
+  cap.Begin(std::chrono::duration_cast<std::chrono::milliseconds>(
+      std::chrono::steady_clock::now().time_since_epoch()).count());
+  for (int tries = 0;; tries++) {
+    const H264ChunkArray& out = EncodeOnce(frame, true, cap.qp());
+    // Varios hilos: sale otro frame, y el IDR se mide en TakeOutput cuando sale.
+    if (threads_ > 1 || !has_output_ || !output_idr_) return out;
+    int bytes = 0;
+    for (const auto& c : out) bytes += static_cast<int>(std::get<1>(c));
+    // Recodificar otro IDR es inocuo: reinicia las referencias y el descartado no llega a salir.
+    if (!cap.TooBig(bytes) || tries >= 3) return out;
+  }
+}
+
+const H264ChunkArray& H264Encoder::EncodeOnce(const std::vector<byte>& frame, bool idr, int idr_qp) {
   x264_picture_t input;
   x264_picture_init(&input);
 
@@ -383,15 +422,6 @@ const H264ChunkArray& H264Encoder::Encode(const std::vector<byte>& frame,
 
   if (idr) {
     input.i_type = X264_TYPE_IDR;
-    // DRC_IDR_QP: QP propio para los IDR (más alto = IDR más pequeño). Los IDR de
-    // 20-30 KB en ráfaga son los que el GamePad no acepta y encadenan resync.
-    static const int idr_qp = [] {
-      const char* e = getenv("DRC_IDR_QP");
-      int v = e ? atoi(e) : 0;
-      if (v < 10 || v > 51) v = 0;
-      if (v) fprintf(stderr, "[libdrc] idr_qp=%d\n", v);
-      return v;
-    }();
     if (idr_qp) input.i_qpplus1 = idr_qp + 1;
   } else {
     input.i_type = X264_TYPE_P;
@@ -474,6 +504,15 @@ const H264ChunkArray& H264Encoder::TakeOutput(x264_picture_t* output) {
         off += len[k];
       }
     }
+  }
+
+  // Con varios hilos el IDR sale en una llamada posterior a la que lo pidió (otro Encode o un Flush): ya no se puede
+  // recodificar, pero su tamaño fija el QP del siguiente. Sin esto el tope nunca actuaba con DRC_ENC_THREADS > 1 y el
+  // mando rechazaba IDR iguales de ~18 KB sin parar (2026-12-21).
+  if (threads_ > 1 && output_idr_ && IdrCapInstance().enabled()) {
+    int bytes = 0;
+    for (const auto& c : chunks_) bytes += static_cast<int>(std::get<1>(c));
+    IdrCapInstance().TooBig(bytes);
   }
 
   if (frame_cap.enabled()) {

@@ -25,9 +25,41 @@ def descifrar(trama, clave=CLAVE):
     return AESCCM(clave, 8).decrypt(nonce, d[34:], aad)
 
 
-def test_cuerpo_lleva_la_mac_de_la_consola_en_el_offset_15():
+def test_cuerpo_lleva_la_mac_de_la_consola_en_el_byte_1():
     c = w.cuerpo_wake(PI)
-    assert len(c) == 25 and c[15:21] == PI
+    assert len(c) == 25 and c[0] == 0 and c[1:7] == PI
+    assert c[7] == 1                                   # estado «encender»: con 0 el mando no se enciende
+    assert c[8:] == bytes(17)
+    assert w.cuerpo_wake(PI, estado=2)[7] == 2
+
+
+CAPTURAS = __import__("pathlib").Path.home() / "drc_capturas"
+
+
+def _avisos_reales():
+    """Tramas de 71 B del aviso del mando en `~/drc_capturas/wowl_mando.pcap` (radiotap, con FCS)."""
+    d = (CAPTURAS / "wowl_mando.pcap").read_bytes()
+    p, out = 24, []
+    while p + 16 <= len(d):
+        il = struct.unpack_from("<I", d, p + 8)[0]
+        pk = d[p + 16:p + 16 + il]
+        p += 16 + il
+        f = pk[struct.unpack_from("<H", pk, 2)[0]:]
+        if len(f) == 71:
+            out.append(f)
+    return out
+
+
+@pytest.mark.skipif(not (CAPTURAS / "wowl_mando.pcap").exists() or not (CAPTURAS / "wowl_get_1_8.bin").exists(),
+                    reason="sin la captura ni la clave locales (no van al repo)")
+def test_el_aviso_real_del_mando_lleva_el_mismo_cuerpo():
+    """Con la clave de (1,0x08), el aviso del propio mando es 00 + MAC de la consola + ceros: el mismo cuerpo."""
+    clave = (CAPTURAS / "wowl_get_1_8.bin").read_bytes()[-16:]
+    for f in _avisos_reales()[:20]:
+        mac = f[4:10]
+        assert w.descifrar_ctr(f, clave) == w.cuerpo_wake(mac, estado=0)
+        assert w.descifrar_ctr(f[:-4], clave) == w.cuerpo_wake(mac, estado=0)
+        assert w.descifrar_ctr(f, bytes(16)) != w.cuerpo_wake(mac, estado=0)
 
 
 def test_cabecera_fromds_protegida_qos():
@@ -129,3 +161,16 @@ def test_leer_wowl_acepta_la_respuesta_con_cabecera(tmp_path):
     con.write_bytes(bytes(16) + bytes(blob))
     assert w.leer_wowl(str(sin)) == (CLAVE, PI)
     assert w.leer_wowl(str(con)) == (CLAVE, PI)
+
+
+def test_wowl_conf_guarda_y_lee_la_clave_de_la_vinculacion(tmp_path):
+    """La clave WoWL se guarda tras vincular en un archivo de configuración legible y leer_wowl lo acepta igual que
+    el blob de `raw 5 06` (2026-12-13: clave del mando vinculado al PC, MAC del AP de --pair)."""
+    from drc_wowl import escribir_wowl_conf, leer_wowl
+    clave, mac = bytes.fromhex("000102030405060708090a0b0c0d0e0f"), bytes.fromhex("02750c000000")
+    ruta = tmp_path / "wowl.conf"
+    escribir_wowl_conf(str(ruta), clave, mac, "aa:bb:cc:dd:ee:01")
+    texto = ruta.read_text()
+    assert "WOWL_KEY=000102030405060708090a0b0c0d0e0f" in texto and "WOWL_GAMEPAD=aa:bb:cc:dd:ee:01" in texto
+    assert (ruta.stat().st_mode & 0o777) == 0o600
+    assert leer_wowl(str(ruta)) == (clave, mac)

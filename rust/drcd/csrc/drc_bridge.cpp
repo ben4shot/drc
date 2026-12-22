@@ -1,3 +1,8 @@
+#include <algorithm>
+#include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -39,6 +44,8 @@ struct DrcInputC {
     uint8_t battery_charge;
     uint8_t audio_volume;
     uint8_t power_status;
+    int32_t acc[3];    /* orden del paquete; 8192 = 1 g */
+    int32_t gyro[3];   /* orden del paquete; ~250 por grado/s */
 };
 
 DrcBridge* drc_bridge_new(const char* bind_ip, const char* dest_ip) {
@@ -114,6 +121,9 @@ void drc_bridge_poll_input(DrcBridge* h, DrcInputC* out) {
     out->battery_charge = inp.battery_charge;
     out->audio_volume = inp.audio_volume;
     out->power_status = static_cast<uint8_t>(inp.power_status);
+    int acc[3], gyro[3];
+    drc::GetMotion(acc, gyro);
+    for (int i = 0; i < 3; ++i) { out->acc[i] = acc[i]; out->gyro[i] = gyro[i]; }
 }
 
 int drc_bridge_get_volume(void) {
@@ -123,6 +133,30 @@ int drc_bridge_get_volume(void) {
 void drc_bridge_ctl_loop(DrcBridge* h) {
     if (!h) return;
     drc_stream::CtlLoop(h->streamer, h->running);
+}
+
+// Una orden del canal de control (las mismas que /tmp/drc_ctl), p. ej. "set lcd_on 0".
+void drc_bridge_ctl_line(DrcBridge* h, const char* line) {
+    if (h && line) drc_stream::CtlHandleLine(h->streamer, line);
+}
+
+// Comando al mando y su respuesta. Devuelve los bytes copiados en `out`, o -1 si falla o no contesta a tiempo.
+int drc_bridge_command(DrcBridge* h, int service, int method, const uint8_t* payload, size_t len, uint8_t* out,
+                       size_t cap, int timeout_ms) {
+    if (!h) return -1;
+    struct Reply { std::mutex m; std::condition_variable cv; bool done = false, ok = false; std::vector<drc::byte> data; };
+    auto r = std::make_shared<Reply>();   // compartida: la respuesta puede llegar tras el plazo
+    h->streamer.SendPadCommand(service, method, std::vector<drc::byte>(payload, payload + len),
+                               [r](bool success, const std::vector<drc::byte>& reply) {
+        std::lock_guard<std::mutex> lock(r->m);
+        r->ok = success; r->data = reply; r->done = true;
+        r->cv.notify_all();
+    });
+    std::unique_lock<std::mutex> lock(r->m);
+    if (!r->cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [&] { return r->done; }) || !r->ok) return -1;
+    const size_t n = std::min(cap, r->data.size());
+    std::copy_n(r->data.begin(), n, out);
+    return static_cast<int>(n);
 }
 
 void drc_bridge_ctl_stop(DrcBridge* h) {

@@ -2,17 +2,19 @@
 """La Pi (como consola) enciende un GamePad apagado: emite el aviso Wake-on-WLAN.
 
 El mando, apagado, mantiene un filtro de paquetes (`pkt_filter`, firmware `FUN_00020316`): id 0x80, patrón de
-6 B en el offset 15 del cuerpo = la MAC WoWL que tiene guardada (la de la consola/Pi), tras descifrar con la
+6 B en el offset 15 de la trama YA PASADA A ETHERNET (14 B de cabecera), o sea el byte 1 del cuerpo 802.11, = la
+MAC WoWL que tiene guardada (la de la consola/Pi), tras descifrar con la
 clave WoWL (16 B, AES-CCM). Esa clave y la MAC salen de la configuración del mando (comando (5,6): clave en
 blob[0x6d], MAC en blob[0x7f], cada campo con su CRC16 detrás).
 
-La trama es una QoS data FromDS protegida (TID 7, como la que emite la consola): cuerpo de 25 B con la MAC en
-el offset 15, CCMP con PN creciente. Se emite en ráfaga por una interfaz en monitor.
+La trama es una QoS data FromDS protegida (TID 7, como la que emite la consola): cuerpo de 25 B = 00 + MAC + 01
+(encender) + 17 B sin uso (así es la de la consola, descifrada el 2026-12-21), CCMP con PN creciente. Se emite en ráfaga por una interfaz en monitor.
 
 Uso (root, con la interfaz en monitor en el canal del mando):
   drc_wowl.py --blob ~/.wowl_blob.bin --mando aa:bb:cc:dd:ee:01 [--iface wlan1] [--copias 120] [--rondas 20]
 """
 import argparse
+import os
 import socket
 import struct
 import sys
@@ -20,7 +22,8 @@ import time
 
 TID = 7
 LARGO_CUERPO = 25
-OFFSET_MAC = 15
+OFFSET_ESTADO = 7       # CCRCDCWakeState, el último byte de WowlWakeDrc: 1 = encender normal, 2 = segundo plano
+OFFSET_MAC = 1          # offset 15 del filtro sobre la trama Ethernet = byte 1 del cuerpo 802.11
 
 
 def crc16(datos):
@@ -44,18 +47,50 @@ def _wowl_de(blob):
     return clave, mac
 
 
+WOWL_CONF = "/var/lib/drc/wowl.conf"     # lo escribe la primera sesión tras vincular (start_drc.sh)
+
+
+def escribir_wowl_conf(ruta, clave, mac_consola, mac_mando=None):
+    """Guarda la clave WoWL de la vinculación actual en un archivo de configuración legible (KEY=valor)."""
+    lineas = ["# Clave Wake-on-WLAN del GamePad vinculado (la lee drc_wowl.py / tools/reenvio_encendido.py --clave).",
+              "# Cambia con cada vinculación: la reescribe la primera sesión de drc tras --pair.",
+              f"WOWL_KEY={clave.hex()}", f"WOWL_MAC={mac_consola.hex(':')}"]
+    if mac_mando:
+        lineas.append(f"WOWL_GAMEPAD={mac_mando}")
+    os.makedirs(os.path.dirname(ruta) or ".", exist_ok=True)
+    with open(ruta, "w") as f:
+        f.write("\n".join(lineas) + "\n")
+    os.chmod(ruta, 0o600)          # es una clave
+
+
+def _wowl_de_conf(texto):
+    kv = dict(l.split("=", 1) for l in texto.splitlines() if "=" in l and not l.lstrip().startswith("#"))
+    try:
+        clave = bytes.fromhex(kv["WOWL_KEY"].strip())
+        mac = bytes.fromhex(kv["WOWL_MAC"].strip().replace(":", ""))
+    except (KeyError, ValueError):
+        return None
+    return (clave, mac) if len(clave) == 16 and len(mac) == 6 else None
+
+
 def leer_wowl(ruta):
     """(clave 16 B, MAC 6 B) del blob de configuración (0x300 B) del mando, o None si falta o el CRC falla. Acepta
-    también la respuesta entera de `raw 5 06` por el FIFO, que lleva 16 B de cabecera delante."""
+    también la respuesta entera de `raw 5 06` por el FIFO, que lleva 16 B de cabecera delante, y el archivo de texto
+    que escribe escribir_wowl_conf (WOWL_KEY / WOWL_MAC)."""
     try:
         blob = open(ruta, "rb").read()
     except OSError:
         return None
+    if blob.lstrip().startswith(b"#") or blob.startswith(b"WOWL_"):
+        return _wowl_de_conf(blob.decode("utf-8", "replace"))
     return _wowl_de(blob) or _wowl_de(blob[16:])
 
 
-def cuerpo_wake(mac_consola):
+def cuerpo_wake(mac_consola, estado=1):
+    """`00` + MAC de la consola + estado + 17 B. La consola deja basura en esos 17 (cambia en cada encendido): van a cero.
+    Con el estado a 0 el mando confirma la trama (ACK) pero no se enciende."""
     c = bytearray(LARGO_CUERPO)
+    c[OFFSET_ESTADO] = estado
     c[OFFSET_MAC:OFFSET_MAC + 6] = mac_consola
     return bytes(c)
 
@@ -99,6 +134,26 @@ def descifrar(trama, clave):
                 extra = (" (prioridad 0)" if prio != tid else "") + (" (MIC 16)" if mic == 16 else "")
                 return nombre + extra, plano
     return None
+
+
+def descifrar_ctr(trama, clave):
+    """Solo el cifrado (AES-CTR de CCMP), sin comprobar el MIC. Hace falta con las 3 primeras copias de la ráfaga del
+    mando, que van en HT y llevan un MIC que no cuadra; el de las demás (6 Mb/s) es CCMP estándar. Acepta FCS."""
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+    d = trama
+    if len(d) < 24 or (d[0] & 0x0C) != 0x08 or not d[1] & 0x40:
+        return None
+    h = 24 + (6 if (d[1] & 0x03) == 0x03 else 0)
+    tid = d[h] & 0xF if d[0] & 0x80 else 0
+    h += 2 if d[0] & 0x80 else 0
+    if len(d) < h + 8 + 8 + 1:
+        return None
+    pn = bytes([d[h + 7], d[h + 6], d[h + 5], d[h + 4], d[h + 1], d[h]])
+    datos = d[h + 8:-8]
+    if len(datos) == LARGO_CUERPO + 4:
+        datos = datos[:-4]
+    ctr0 = bytes([1, tid]) + d[10:16] + pn + b"\0\x01"
+    return Cipher(algorithms.AES(clave), modes.CTR(ctr0)).decryptor().update(datos)
 
 
 def trama_wake(clave, mac_consola, mac_mando, pn=1, seq=0):
@@ -149,7 +204,7 @@ def _conf_iface() -> str:
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--blob", required=True, help="configuración (0x300 B) leída del mando con `raw 5 06`")
+    ap.add_argument("--blob", default=WOWL_CONF, help="wowl.conf o la configuración (0x300 B) leída con `raw 5 06`")
     ap.add_argument("--mando", required=True, help="MAC del GamePad")
     ap.add_argument("--iface", default=_conf_iface())
     ap.add_argument("--copias", type=int, default=120)

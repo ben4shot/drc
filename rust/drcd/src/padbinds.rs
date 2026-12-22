@@ -1,5 +1,6 @@
 use std::process::{Command, Stdio};
 
+use crate::usuario::Usuario;
 use crate::uinput::{
     BTN_A, BTN_B, BTN_DOWN, BTN_HOME, BTN_L, BTN_L3, BTN_LEFT, BTN_MINUS, BTN_PLUS, BTN_R, BTN_R3,
     BTN_RIGHT, BTN_TV, BTN_UP, BTN_X, BTN_Y, BTN_ZL, BTN_ZR,
@@ -90,6 +91,7 @@ pub fn parse_binds_list(text: &str) -> Vec<PadBind> {
 pub struct ComboMatcher {
     binds: Vec<PadBind>,
     prev_buttons: u32,
+    usuario: Option<Usuario>,
 }
 
 impl ComboMatcher {
@@ -97,7 +99,14 @@ impl ComboMatcher {
         Self {
             binds,
             prev_buttons: 0,
+            usuario: None,
         }
+    }
+
+    /// Las órdenes se lanzan como el usuario del escritorio, no como root.
+    pub fn como(mut self, u: Option<Usuario>) -> Self {
+        self.usuario = u;
+        self
     }
 
     /// Devuelve las órdenes disparadas en la transición `prev_buttons -> buttons`.
@@ -120,7 +129,11 @@ impl ComboMatcher {
     pub fn update_and_run(&mut self, buttons: u32) {
         let cmds: Vec<String> = self.update(buttons).into_iter().map(str::to_string).collect();
         for cmd in cmds {
-            let _ = Command::new("sh")
+            let mut sh = match &self.usuario {
+                Some(u) => u.orden("sh", None),
+                None => Command::new("sh"),
+            };
+            let _ = sh
                 .arg("-c")
                 .arg(&cmd)
                 .stdin(Stdio::null())
@@ -135,7 +148,7 @@ mod tests {
 
     #[test]
     fn combo_fires_only_when_mod_held_before_trigger() {
-        let binds = parse_binds_list("HOME+X=alioth-hl close; HOME+A=launcher");
+        let binds = parse_binds_list("HOME+X=cerrar-ventana ya; HOME+A=launcher");
         assert_eq!(binds.len(), 2);
         let mut m = ComboMatcher::new(binds);
 
@@ -145,7 +158,7 @@ mod tests {
 
         // Mantener HOME y luego pulsar X dispara HOME+X
         assert!(m.update(BTN_HOME).is_empty());
-        assert_eq!(m.update(BTN_HOME | BTN_X), vec!["alioth-hl close"]);
+        assert_eq!(m.update(BTN_HOME | BTN_X), vec!["cerrar-ventana ya"]);
         // Mantener pulsado no vuelve a disparar
         assert!(m.update(BTN_HOME | BTN_X).is_empty());
         // Soltar X y pulsar A mientras HOME sigue pulsado dispara HOME+A

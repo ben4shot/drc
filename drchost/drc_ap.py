@@ -384,11 +384,16 @@ def pairing_channel(cfg: Dict[str, str]) -> int:
 def gamepad_wants_normal_network(line: str, normal_ssid: str) -> bool:
     """¿La línea de hostapd muestra al mando buscando su red normal (ya vinculado) en vez de la de vinculación?
     Solo cuentan sus tramas: un probe con ese SSID (en el hexdump de la trama) o un Data/PS-poll. El SSID en texto
-    no sirve: hostapd imprime su propio Device Name WPS, que es justo WiiU<mac>."""
+    no sirve: hostapd imprime su propio Device Name WPS, que es justo WiiU<mac>. Por lo mismo solo cuentan los probe
+    REQUEST (trama «40 ..»): nuestra probe response («50 ..», que hostapd vuelca en su TX status) lleva ese Device
+    Name en el IE de WPS y hacía saltar el aviso con el mando ya en modo SYNC."""
     if "Data/PS-poll" in line:
         return True
+    if "MLME event frame" not in line or "): " not in line:
+        return False
+    frame = line.split("): ", 1)[1].strip()
     hx = " ".join("%02x" % b for b in normal_ssid.encode("ascii"))
-    return "MLME event frame" in line and hx in line
+    return frame.startswith("40 ") and hx in frame
 
 
 def hostapd_failure_message(code: int, out: str, channel_key: str) -> str:
@@ -765,15 +770,24 @@ DEFAULT_BASE_OUI = "d8:3a:dd"
 _MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 
 
-def resolve_base_mac(explicit: Optional[str], cfg: dict, persist_dir: Path = None) -> str:
-    """MAC base del emparejamiento (de ella sale el SSID). Orden: argumento, WIFI_BASE_MAC de drc.conf, la ya
-    guardada y, si no hay ninguna, una nueva (OUI de WIFI_BASE_OUI + 2 bytes al azar (el último lo fija el PIN)) que se guarda para que el
-    SSID siga igual entre arranques: el GamePad lo recuerda tras vincularse."""
+def resolve_base_mac(explicit: Optional[str], cfg: dict, persist_dir: Path = None, iface: Optional[str] = None) -> str:
+    """MAC base del emparejamiento (de ella sale el SSID; el último byte lo fijan los símbolos). Orden: argumento,
+    WIFI_BASE_MAC de drc.conf, la MAC de fábrica del adaptador `iface` y, si no se puede leer, la ya guardada o una
+    nueva al azar (OUI de WIFI_BASE_OUI) que se guarda para que el SSID siga igual entre arranques.
+    La del propio adaptador va antes que una inventada: con la MAC entera de otro equipo (la de la Pi en el PC con el
+    TP-Link, 2026-12-13) el mando se asociaba pero no le llegaban nuestros ACK y el WPS no avanzaba."""
     persist_dir = PERSIST_DIR if persist_dir is None else persist_dir
     for cand in (explicit, cfg.get("WIFI_BASE_MAC")):
         cand = (cand or "").strip().lower()
         if cand:
             return cand
+    if iface:
+        try:
+            cand = get_wlan_mac(iface)
+            if _MAC_RE.match(cand):
+                return cand
+        except (OSError, RuntimeError, subprocess.SubprocessError):
+            pass
     saved = persist_dir / "base_mac"
     try:
         cand = saved.read_text().strip().lower()
@@ -906,7 +920,7 @@ def pair_gamepad_wps(
             hostapd_bin = shutil.which("hostapd") or "hostapd"
 
     cfg = load_drc_conf()
-    base_hw_mac = resolve_base_mac(base_mac, cfg)
+    base_hw_mac = resolve_base_mac(base_mac, cfg, iface=iface)
     pair_channel = pairing_channel(cfg)
     code_mac, pairing_ssid, pin = derive_pairing_mac_and_ssid(base_hw_mac, digits)
     normal_ssid = "WiiU" + code_mac.replace(":", "")
@@ -1123,7 +1137,9 @@ def start_normal_ap(
     # Strip any country_code or ieee80211d to prevent rtw89 UNINITIALIZED->COUNTRY_UPDATE hangs
     fixed = re.sub(r"^country_code=.*$\n?", "", fixed, flags=re.MULTILINE)
     fixed = re.sub(r"^ieee80211d=.*$\n?", "", fixed, flags=re.MULTILINE)
-    target_channel = int(cfg.get("WIFI_CHANNEL", 40))
+    # DRC_CHANNEL: el que eligió drcd --elegir-canal (start_drc.sh) cuando WIFI_CHANNEL=auto
+    _canal = (os.environ.get("DRC_CHANNEL") or cfg.get("WIFI_CHANNEL") or "36").strip()
+    target_channel = int(_canal) if _canal.isdigit() else 36
     fixed = re.sub(r"^channel=\d+", f"channel={target_channel}", fixed, flags=re.MULTILINE)
     fixed = apply_conf_options(fixed, os.environ.get("DRC_HOSTAPD_OPTS"))
     if fixed != conf_text:
@@ -1885,7 +1901,7 @@ def main():
         default=default_region,
         help=f"Región del GamePad y consola (jpn, usa, eur; por defecto: {default_region})",
     )
-    parser.add_argument("--base-mac", default=None, help="Base MAC address for WPS pairing derivation (default: from drc.conf or iface)")
+    parser.add_argument("--base-mac", default=None, help="MAC base del emparejamiento (por defecto: WIFI_BASE_MAC de drc.conf o la MAC de fábrica de --iface)")
     parser.add_argument("--stream", action="store_true", help="Start KMS video streaming and uinput automatically once GamePad connects")
     parser.add_argument("--iface", default=default_iface, help=f"Wi-Fi interface (default: {default_iface})")
     parser.add_argument("--symbols", default="0,0,0,0", help="Pairing symbols: 0=Spade, 1=Heart, 2=Diamond, 3=Club (default: 0,0,0,0)")

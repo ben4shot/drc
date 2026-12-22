@@ -103,6 +103,41 @@ def patch_wps_registrar(content: str) -> str:
     return content.replace(ENCAPSULATE, ENCAPSULATE + ADD_NINTENDO)
 
 
+DEDUP_ANCHOR = "\tswitch (stype) {\n\tcase WLAN_FC_STYPE_AUTH:\n\t\twpa_printf(MSG_DEBUG, \"mgmt::auth\");\n"
+DEDUP_BLOCK = r"""	/* drc: descartar las retransmisiones (bit retry, misma SA y mismo número de secuencia) de auth/assoc, como
+	 * hace hostapd >= 2.4. Este 2.1 las trataba como una asociación nueva: borraba la estación y reiniciaba el
+	 * 802.1X a mitad del WPS, y el GamePad no llegaba a vincular cuando no le llegaba nuestro ACK. */
+	if (stype == WLAN_FC_STYPE_AUTH || stype == WLAN_FC_STYPE_ASSOC_REQ ||
+	    stype == WLAN_FC_STYPE_REASSOC_REQ) {
+		static const struct hostapd_data *last_hapd;
+		static u8 last_sa[ETH_ALEN];
+		static u16 last_seq = 0xffff, last_stype = 0xffff;
+		u16 seq = le_to_host16(mgmt->seq_ctrl);
+
+		if ((fc & WLAN_FC_RETRY) && last_hapd == hapd && last_seq == seq &&
+		    last_stype == stype && os_memcmp(last_sa, mgmt->sa, ETH_ALEN) == 0) {
+			wpa_printf(MSG_DEBUG, "drc: retransmision descartada STA=" MACSTR
+				   " stype=%u seq_ctrl=0x%04x", MAC2STR(mgmt->sa), stype, seq);
+			return;
+		}
+		last_hapd = hapd;
+		os_memcpy(last_sa, mgmt->sa, ETH_ALEN);
+		last_seq = seq;
+		last_stype = stype;
+	}
+
+"""
+
+
+def patch_mgmt_dedup(content: str) -> str:
+    """ieee802_11.c: ignorar las retransmisiones de auth/assoc en vez de reiniciar la estación (y el WPS)."""
+    if "drc: retransmision descartada" in content:
+        return content
+    if content.count(DEDUP_ANCHOR) != 1:
+        raise ValueError("ieee802_11.c no tiene la forma esperada (switch de ieee802_11_mgmt)")
+    return content.replace(DEDUP_ANCHOR, DEDUP_BLOCK + DEDUP_ANCHOR)
+
+
 def configure_hostap_drc(hostap_dir: Path):
     """Crea y actualiza .config para hostapd y wpa_supplicant."""
     hostap_dir = Path(hostap_dir)
@@ -118,6 +153,8 @@ def configure_hostap_drc(hostap_dir: Path):
 
     reg = hostap_dir / "src" / "wps" / "wps_registrar.c"
     reg.write_text(patch_wps_registrar(reg.read_text(encoding="utf-8")), encoding="utf-8")
+    mgmt = hostap_dir / "src" / "ap" / "ieee802_11.c"
+    mgmt.write_text(patch_mgmt_dedup(mgmt.read_text(encoding="utf-8")), encoding="utf-8")
 
 
 if __name__ == "__main__":

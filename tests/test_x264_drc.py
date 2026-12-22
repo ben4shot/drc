@@ -333,8 +333,13 @@ def test_patch_ratecontrol_c_no_borra_bits_de_fila_en_drh():
     x264 ponía a cero i_row_bits[y], revertía qpa_rc/qpa_aq y descartaba la subida de QP del VBV.
     En b_drh_mode can_reencode_row debe valer 0.
     """
-    src = "    int can_reencode_row = h->sh.i_first_mb <= ((h->mb.i_mb_y - SLICE_MBAFF) * h->mb.i_mb_stride);\n"
+    src = (
+        "    int can_reencode_row = h->sh.i_first_mb <= ((h->mb.i_mb_y - SLICE_MBAFF) * h->mb.i_mb_stride);\n"
+        "    if( i_force_qp != X264_QP_AUTO )\n        q = i_force_qp - 1;\n"
+    )
     out = patch_ratecontrol_c(src)
+    # El QP forzado es también el suelo del control por fila: sin eso DRC_IDR_MAX no reducía los IDR
+    assert "q = i_force_qp - 1;\n        if( h->param.b_drh_mode )\n            rc->qp_novbv = q;" in out
     assert "int can_reencode_row = !h->param.b_drh_mode && h->sh.i_first_mb <=" in out
     assert patch_ratecontrol_c(out) == out
 

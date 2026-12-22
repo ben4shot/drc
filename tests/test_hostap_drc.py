@@ -116,3 +116,20 @@ def test_ap_de_vinculacion_anuncia_el_wps_con_el_oui_de_nintendo(tmp_path: Path)
     shutil.copytree(LOCAL_HOSTAP_DIR, temp_hostap)
     configure_hostap_drc(temp_hostap)
     assert "wps_ie_add_nintendo" in (temp_hostap / "src" / "wps" / "wps_registrar.c").read_text(encoding="utf-8")
+
+
+def test_hostapd_descarta_retransmisiones_de_auth_y_assoc(tmp_path: Path):
+    """Cuando al mando no le llega nuestro ACK, reenvía la misma auth/assoc (bit retry, mismo número de secuencia).
+    hostapd 2.1 trataba cada copia como una asociación nueva y reiniciaba el 802.1X a mitad del WPS (2026-12-13:
+    el mando nunca vinculaba). Tras el parche se descartan antes del switch de ieee802_11_mgmt. Idempotente."""
+    from drchost.patch_hostap_drc import patch_mgmt_dedup
+    src = (LOCAL_HOSTAP_DIR / "src" / "ap" / "ieee802_11.c").read_text(encoding="utf-8")
+    out = patch_mgmt_dedup(src)
+    i = out.index("drc: retransmision descartada")
+    assert "WLAN_FC_RETRY" in out[i - 600:i] and i < out.index('wpa_printf(MSG_DEBUG, "mgmt::auth");')
+    assert patch_mgmt_dedup(out) == out
+
+    temp_hostap = tmp_path / "drc-hostap"
+    shutil.copytree(LOCAL_HOSTAP_DIR, temp_hostap)
+    configure_hostap_drc(temp_hostap)
+    assert "drc: retransmision descartada" in (temp_hostap / "src" / "ap" / "ieee802_11.c").read_text(encoding="utf-8")

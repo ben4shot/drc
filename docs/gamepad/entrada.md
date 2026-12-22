@@ -30,5 +30,7 @@ Formato: `libdrc/web/docs/re/sc-input.rst` y `libdrc/include/drc/input.h`.
 ## Botones de la tapa del mando
 
 - **HOME**, **TV** y **encendido** llegan en el informe como cualquier otro botón. El botón de encendido apaga el
-  mando por su cuenta si se mantiene pulsado.
+  mando por su cuenta si se mantiene pulsado. Apagado así no contesta a la trama de encendido (visto en el mando el
+  2026-12-21); por eso `drcd` le ordena el reposo con WoWL (4, 0x01, 5) al ver el bit 0,3 s seguidos (confirmado
+  en el mando el 2026-12-21: llega a tiempo).
 - **SYNC** (detrás) no llega a la consola: abre en el mando la pantalla de vinculación.

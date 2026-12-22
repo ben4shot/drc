@@ -3265,3 +3265,51 @@ def test_el_registro_de_resync_dice_la_posicion_del_reenvio():
     cb = cb[:cb.index("return true;")]
     assert "feed=" in cb and "Position()" in cb
     assert 'getenv("DRC_FEED_SEEK")' in src and "SkipToNextIdr()" in src
+
+
+def test_idr_cap_recodifica_y_aprende_de_los_rechazos(tmp_path: Path):
+    """
+    drc::IdrCap: un IDR mayor que el tope se recodifica con más QP; tres IDR seguidos a menos de 0,5 s (el GamePad los
+    rechaza) bajan el tope, y 5 s de calma lo devuelven. Con margen, el QP vuelve poco a poco al de DRC_IDR_QP.
+    """
+    cpp_source = r"""#include <cstdio>
+#include <drc/internal/idr-cap.h>
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); return 1; } } while (0)
+
+int main() {
+    CHECK(drc::IdrMaxFromEnv(nullptr) == 20000 && drc::IdrMaxFromEnv("x") == 20000 && drc::IdrMaxFromEnv("-1") == 20000);
+    CHECK(drc::IdrMaxFromEnv("0") == 0 && drc::IdrMaxFromEnv("15000") == 15000);
+    CHECK(!drc::IdrCap(0, 20000).enabled() && !drc::IdrCap(26, 0).enabled());
+
+    drc::IdrCap c(26, 20000);
+    c.Begin(0);
+    CHECK(!c.TooBig(20000) && c.qp() == 26);
+    CHECK(c.TooBig(29991) && c.qp() == 31);
+    CHECK(!c.TooBig(18000) && c.qp() == 31);
+    CHECK(!c.TooBig(5000) && c.qp() == 29);
+    for (int i = 0; i < 9; i++) CHECK(!c.TooBig(5000));
+    CHECK(c.qp() == 26);
+
+    c.Begin(200); c.Begin(400);
+    CHECK(c.limit() == 20000);
+    c.Begin(600);
+    CHECK(c.limit() == 15000);
+    for (int i = 0; i < 60; i++) c.Begin(800 + 200 * i);
+    CHECK(c.limit() == 6000);
+    c.Begin(14000);
+    CHECK(c.limit() == 6000);
+    c.Begin(19000);
+    CHECK(c.limit() == 20000);
+    for (int i = 0; i < 20; i++) c.TooBig(90000);
+    CHECK(c.qp() == 51 && !c.TooBig(90000));
+    printf("SUCCESS\n");
+    return 0;
+}
+"""
+    src_file, bin_file = tmp_path / "t.cpp", tmp_path / "t"
+    src_file.write_text(cpp_source)
+    b = subprocess.run(["g++", "-std=c++11", "-O2", f"-I{LIBDRC_INCLUDE}", str(src_file), "-o", str(bin_file)],
+                       capture_output=True, text=True)
+    assert b.returncode == 0, b.stderr
+    r = subprocess.run([str(bin_file)], capture_output=True, text=True)
+    assert r.returncode == 0 and "SUCCESS" in r.stdout, r.stderr

@@ -3,16 +3,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub static RUNNING: AtomicBool = AtomicBool::new(true);
 
+const SIGHUP: c_int = 1;
 const SIGINT: c_int = 2;
 const SIGTERM: c_int = 15;
 const SCHED_FIFO: c_int = 1;
 
 #[repr(C)]
-struct SchedParam {
-    sched_priority: c_int,
+pub struct SchedParam {
+    pub sched_priority: c_int,
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct CpuSet {
     bits: [usize; 16], // 1024 CPUs on 64-bit Linux
 }
@@ -27,8 +29,38 @@ extern "C" fn on_signal(_sig: c_int) {
     RUNNING.store(false, Ordering::SeqCst);
 }
 
+pub fn es_root() -> bool {
+    extern "C" {
+        fn geteuid() -> u32;
+    }
+    unsafe { geteuid() == 0 }
+}
+
+/// Cierre ordenado desde dentro: la señal despierta también a quien esté bloqueado esperando un cuadro.
+pub fn parar() {
+    extern "C" {
+        fn getpid() -> i32;
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    RUNNING.store(false, Ordering::SeqCst);
+    unsafe { kill(getpid(), 15) };
+}
+
+/// ¿Sigue en marcha? (un zombi ya ha terminado)
+pub fn proceso_vivo(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .is_ok_and(|t| t.rsplit_once(')').is_some_and(|(_, r)| !r.trim_start().starts_with('Z')))
+}
+
+/// Segundos desde la primera llamada (al arrancar), para los mensajes: «3.2 s».
+pub fn t() -> String {
+    static INICIO: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    format!("{:.1} s", INICIO.get_or_init(std::time::Instant::now).elapsed().as_secs_f32())
+}
+
 pub fn install_signal_handlers() {
     unsafe {
+        signal(SIGHUP, on_signal); // se cerró el terminal
         signal(SIGINT, on_signal);
         signal(SIGTERM, on_signal);
     }
@@ -92,13 +124,54 @@ pub fn set_cpu_affinity(spec: &str) -> Result<(), String> {
     }
     let rc = unsafe { sched_setaffinity(0, std::mem::size_of::<CpuSet>(), &set) };
     if rc == 0 {
-        Ok(())
-    } else {
-        Err(format!(
-            "sched_setaffinity({spec}) falló: {}",
-            std::io::Error::last_os_error()
-        ))
+        return Ok(());
     }
+    let err = std::io::Error::last_os_error();
+    // EINVAL = ninguna de las CPUs pedidas está encendida (p. ej. un teléfono en ahorro apaga varias
+    // y las enciende ~1 s después de que el GamePad pasa a valid=1). Se reintenta en segundo plano y,
+    // cuando entren, se aplica a TODOS los hilos del proceso (los de libdrc/x264 ya creados también).
+    if err.raw_os_error() == Some(22) {
+        let spec_hilo = spec.to_string();
+        let _ = std::thread::Builder::new()
+            .name("drcd-afinidad".into())
+            .spawn(move || reintentar_afinidad(set, &spec_hilo));
+        return Err(format!(
+            "sched_setaffinity({spec}): CPUs apagadas por ahora; se reintenta en segundo plano"
+        ));
+    }
+    Err(format!("sched_setaffinity({spec}) falló: {err}"))
+}
+
+fn reintentar_afinidad(set: CpuSet, spec: &str) {
+    for _ in 0..120 {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        if !RUNNING.load(Ordering::SeqCst) {
+            return;
+        }
+        let tareas = match std::fs::read_dir("/proc/self/task") {
+            Ok(d) => d,
+            Err(_) => return,
+        };
+        let mut ok = 0;
+        let mut fallos = 0;
+        for t in tareas.flatten() {
+            let tid: c_int = match t.file_name().to_str().and_then(|n| n.parse().ok()) {
+                Some(v) => v,
+                None => continue,
+            };
+            let rc = unsafe { sched_setaffinity(tid, std::mem::size_of::<CpuSet>(), &set) };
+            if rc == 0 {
+                ok += 1;
+            } else {
+                fallos += 1;
+            }
+        }
+        if ok > 0 && fallos == 0 {
+            eprintln!("[drcd] Afinidad CPU fijada a {spec} en {ok} hilos (tras encenderse las CPUs)");
+            return;
+        }
+    }
+    eprintln!("[drcd] Aviso: las CPUs {spec} no se encendieron en 30 s; afinidad sin fijar");
 }
 
 #[cfg(test)]

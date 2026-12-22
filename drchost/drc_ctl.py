@@ -618,7 +618,8 @@ def check_start(host: Optional[Host] = None, iface: Optional[str] = None, cfg: O
     mode = mode or cfg.get("DRC_MODE", "separate")
     iface = iface or current_iface(cfg)
     ifaces = list_wifi_ifaces(host) if ifaces is None else ifaces
-    channel = int(cfg.get("WIFI_CHANNEL", 40) or 40)
+    _ch = str(cfg.get("WIFI_CHANNEL", "") or "").strip()
+    channel = int(_ch) if _ch.isdigit() else 36   # «auto»: drcd lo elige al arrancar; se revisa el 36
     paired = paired_gamepad(persist)
     checks = [mode_check(mode), platform_check(cfg)]
     if (os.environ.get("DRC_TOUCH_MODE") or cfg.get("DRC_TOUCH_MODE", "")).strip() == "pen":

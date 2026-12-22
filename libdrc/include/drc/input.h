@@ -91,4 +91,8 @@ struct InputData {
   } power_status;
 };
 
+// Acelerómetro (s16, 8192 = 1 g) y giroscopio (s24), en el orden del paquete, del último paquete HID. Función aparte para no
+// cambiar el diseño de InputData.
+void GetMotion(int acc[3], int gyro[3]);
+
 }  // namespace drc

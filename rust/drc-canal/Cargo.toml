@@ -1,0 +1,12 @@
+[package]
+name = "drc-canal"
+version = "0.1.0"
+edition = "2021"
+description = "Elige el canal de 5 GHz del AP del Wii U GamePad (mismo código que drcd --elegir-canal, sin dependencias de C)"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

@@ -193,11 +193,29 @@ def patch_ratecontrol_c(content: str) -> str:
     dejando ciego el control de tasa por fila en el resto del frame.
     """
     new = "int can_reencode_row = !h->param.b_drh_mode && h->sh.i_first_mb <= ((h->mb.i_mb_y - SLICE_MBAFF) * h->mb.i_mb_stride);"
+    old = "int can_reencode_row = h->sh.i_first_mb <= ((h->mb.i_mb_y - SLICE_MBAFF) * h->mb.i_mb_stride);"
+    if new not in content:
+        if old not in content:
+            raise ValueError("No se encontró can_reencode_row en encoder/ratecontrol.c")
+        content = content.replace(old, new, 1)
+    return patch_ratecontrol_forced_qp(content)
+
+
+def patch_ratecontrol_forced_qp(content: str) -> str:
+    """
+    En b_drh_mode el QP forzado (i_qpplus1) es un mínimo también con VBV. x264 solo lo usaba en la primera fila: el control
+    por fila lo bajaba hasta llenar el VBV y los IDR salían de ~17,5 KB con cualquier DRC_IDR_QP, así que DRC_IDR_MAX no
+    podía reducirlos (2026-12-21). qp_novbv es el suelo que ya aplica x264_ratecontrol_mb; se recalcula por frame.
+    """
+    old = "    if( i_force_qp != X264_QP_AUTO )\n        q = i_force_qp - 1;\n"
+    new = (
+        "    if( i_force_qp != X264_QP_AUTO )\n    {\n        q = i_force_qp - 1;\n"
+        "        if( h->param.b_drh_mode )\n            rc->qp_novbv = q;\n    }\n"
+    )
     if new in content:
         return content
-    old = "int can_reencode_row = h->sh.i_first_mb <= ((h->mb.i_mb_y - SLICE_MBAFF) * h->mb.i_mb_stride);"
-    if old not in content:
-        raise ValueError("No se encontró can_reencode_row en encoder/ratecontrol.c")
+    if content.count(old) != 1:
+        raise ValueError("No se encontró el QP forzado en encoder/ratecontrol.c")
     return content.replace(old, new, 1)
 
 

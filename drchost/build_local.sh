@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
 # Compila en ESTE equipo todo lo que drc necesita y lo deja en build_local/prefix (sin root):
-#   x264 parcheado, libdrc, drc_stream y hostapd/wpa_supplicant (drc-hostap).
-# Uso:  bash drchost/build_local.sh [--x264] [--libdrc] [--stream] [--hostap]     (sin opciones: todo)
+#   x264 parcheado, libdrc, drc_stream, hostapd/wpa_supplicant (drc-hostap) y drcd/drc-canal/drc-app (Rust).
+# Uso:  bash drchost/build_local.sh [--x264] [--libdrc] [--stream] [--hostap] [--rust]     (sin opciones: todo)
 # Requisitos: ver «Requisitos» del README (compilador, nasm, ffmpeg-dev, libnl-dev, openssl-dev...).
 # Para compilar en otro equipo por ssh (p. ej. una Raspberry Pi) usa drchost/build_userspace.sh.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PREFIX="$ROOT/build_local/prefix"
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
-DO_X264=0; DO_LIBDRC=0; DO_STREAM=0; DO_HOSTAP=0
+DO_X264=0; DO_LIBDRC=0; DO_STREAM=0; DO_HOSTAP=0; DO_RUST=0
 for a in "$@"; do
     case "$a" in
-        --x264) DO_X264=1 ;; --libdrc) DO_LIBDRC=1 ;; --stream) DO_STREAM=1 ;; --hostap) DO_HOSTAP=1 ;;
-        --all) DO_X264=1; DO_LIBDRC=1; DO_STREAM=1; DO_HOSTAP=1 ;;
+        --x264) DO_X264=1 ;; --libdrc) DO_LIBDRC=1 ;; --stream) DO_STREAM=1 ;; --hostap) DO_HOSTAP=1 ;; --rust) DO_RUST=1 ;;
+        --all) DO_X264=1; DO_LIBDRC=1; DO_STREAM=1; DO_HOSTAP=1; DO_RUST=1 ;;
         *) echo "Opción desconocida: $a" >&2; exit 1 ;;
     esac
 done
-[ $((DO_X264 + DO_LIBDRC + DO_STREAM + DO_HOSTAP)) -gt 0 ] || { DO_X264=1; DO_LIBDRC=1; DO_STREAM=1; DO_HOSTAP=1; }
+[ $((DO_X264 + DO_LIBDRC + DO_STREAM + DO_HOSTAP + DO_RUST)) -gt 0 ] || { DO_X264=1; DO_LIBDRC=1; DO_STREAM=1; DO_HOSTAP=1; DO_RUST=1; }
 mkdir -p "$PREFIX/bin" "$PREFIX/lib" "$PREFIX/include"
 JOBS="$(nproc)"
 B="$(mktemp -d)"; trap 'rm -rf "$B"' EXIT
@@ -53,6 +53,23 @@ if [ "$DO_HOSTAP" = 1 ]; then
         "$B/hostap/wpa_supplicant/wpa_cli" "$PREFIX/bin/"
     echo "OK: hostapd y wpa_supplicant en $PREFIX/bin"
 fi
+if [ "$DO_RUST" = 1 ]; then
+    # start_drc.sh los busca en $PREFIX/bin: drc-canal elige el canal (WIFI_CHANNEL=auto) y drcd gestiona la
+    # concurrencia Wi-Fi (--wifi-plan/--wifi-up/--wifi-down) además de transmitir.
+    echo "=== drc-canal y drcd (Rust) ==="
+    command -v cargo >/dev/null 2>&1 || { echo "Falta cargo (rustup o el paquete rust): sin drcd no hay concurrencia Wi-Fi." >&2; exit 1; }
+    ( cd "$ROOT/rust/drc-canal" && cargo build --release )
+    install -m 755 "$ROOT/rust/drc-canal/target/release/drc-canal" "$PREFIX/bin/"
+    echo "OK: $PREFIX/bin/drc-canal"
+    [ -e "$PREFIX/lib/libdrc.so" ] || [ -e "$PREFIX/lib/libdrc.a" ] || { echo "Falta libdrc en $PREFIX (usa --libdrc) para drcd." >&2; exit 1; }
+    ( cd "$ROOT/rust/drcd" && DRC_PREFIX="$PREFIX" cargo build --release )
+    install -m 755 "$ROOT/rust/drcd/target/release/drcd" "$PREFIX/bin/"
+    echo "OK: $PREFIX/bin/drcd"
+    ( cd "$ROOT/rust/drc-app" && cargo build --release )
+    install -m 755 "$ROOT/rust/drc-app/target/release/drc-app" "$PREFIX/bin/"
+    echo "OK: $PREFIX/bin/drc-app"
+fi
+
 # touch2pointer: el táctil como ratón (DRC_TOUCH_MODE=pointer con Hyprland y la sesión separate). Sin él, el táctil no
 # mueve el cursor; no es motivo para abortar el resto.
 echo "=== touch2pointer ==="

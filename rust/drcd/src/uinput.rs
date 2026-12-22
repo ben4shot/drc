@@ -53,6 +53,9 @@ const UI_SET_EVBIT: c_ulong = 0x4004_5564;
 const UI_SET_KEYBIT: c_ulong = 0x4004_5565;
 const UI_SET_ABSBIT: c_ulong = 0x4004_5567;
 const UI_SET_PROPBIT: c_ulong = 0x4004_556e;
+const UI_DEV_SETUP: c_ulong = 0x405c_5503;
+const UI_ABS_SETUP: c_ulong = 0x401c_5504;
+const INPUT_PROP_ACCELEROMETER: c_int = 0x06;
 
 // Wii U GamePad button bitmasks (libdrc/input.h)
 pub const BTN_HOME: u32 = 0x2;
@@ -369,6 +372,187 @@ impl Drop for UinputGamepad {
     }
 }
 
+/// Acelerómetro y giroscopio del GamePad como un dispositivo evdev aparte (INPUT_PROP_ACCELEROMETER), igual que
+/// los de DualSense o Switch Pro: h3ds lo abre y se lo da a los juegos de 3DS. Ejes de la 3DS (los de Azahar): x+ =
+/// izquierda, y+ = sale de la pantalla, z+ = arriba; ABS_X/Y/Z = gravedad (plano boca arriba = 0,-1,0),
+/// ABS_RX/RY/RZ = giro alrededor de esos mismos ejes. Resolución = cuentas por g y por grado/s.
+/// Ajustes: DRC_IMU=0 lo apaga; DRC_ACC_PER_G (8192, medido); DRC_GYRO_PER_DPS (250);
+/// DRC_IMU_SIGNS="1,1,1,1,1,1" (±1 para ax,ay,az,gx,gy,gz).
+pub struct UinputImu {
+    file: Option<File>,
+    signs: [i32; 6],
+    prev: [i32; 6],
+    sesgo: SesgoGiro,
+}
+
+/// Cero del giroscopio: el del GamePad marca unos 4 °/s estando quieto y los juegos lo integran (deriva).
+/// Se aprende la media de cada ventana (~0,5 s) en la que ni el giro ni la gravedad se mueven.
+#[derive(Default)]
+struct SesgoGiro {
+    n: i32,
+    min: [i32; 6],
+    max: [i32; 6],
+    suma: [i64; 3],
+    cero: [i32; 3],
+}
+
+impl SesgoGiro {
+    const VENTANA: i32 = 90; // muestras, a ~180/s
+    const RUIDO_ACC: i32 = 600; // cuentas (8192 = 1 g)
+    const RUIDO_GIRO: i32 = 450; // cuentas (~115 = 1 °/s)
+    const MAXIMO: i32 = 1200; // más que esto no es sesgo: es un giro lento de verdad
+
+    /// v = acelerómetro (3) y giro (3) sin corregir; devuelve el giro sin sesgo.
+    fn corregir(&mut self, v: &[i32; 6]) -> [i32; 3] {
+        if self.n == 0 {
+            self.min = *v;
+            self.max = *v;
+            self.suma = [0; 3];
+        }
+        for i in 0..6 {
+            self.min[i] = self.min[i].min(v[i]);
+            self.max[i] = self.max[i].max(v[i]);
+        }
+        for i in 0..3 {
+            self.suma[i] += v[3 + i] as i64;
+        }
+        self.n += 1;
+        if self.n >= Self::VENTANA {
+            let media = self.suma.map(|s| (s / Self::VENTANA as i64) as i32);
+            let quieto = (0..6).all(|i| {
+                self.max[i] - self.min[i] < if i < 3 { Self::RUIDO_ACC } else { Self::RUIDO_GIRO }
+            });
+            if quieto && media.iter().all(|m| m.abs() < Self::MAXIMO) {
+                self.cero = media;
+            }
+            self.n = 0;
+        }
+        [v[3] - self.cero[0], v[4] - self.cero[1], v[5] - self.cero[2]]
+    }
+}
+
+#[repr(C)]
+struct UinputSetup {
+    id: InputId,
+    name: [u8; 80],
+    ff_effects_max: u32,
+}
+
+#[repr(C)]
+struct AbsInfo {
+    value: i32,
+    minimum: i32,
+    maximum: i32,
+    fuzz: i32,
+    flat: i32,
+    resolution: i32,
+}
+
+#[repr(C)]
+struct UinputAbsSetup {
+    code: u16,
+    absinfo: AbsInfo,
+}
+
+impl UinputImu {
+    pub fn open() -> Self {
+        let vacio = Self { file: None, signs: [1; 6], prev: [i32::MIN; 6], sesgo: SesgoGiro::default() };
+        if std::env::var("DRC_IMU").map(|v| v == "0").unwrap_or(false) {
+            return vacio;
+        }
+        let acc_g: i32 = std::env::var("DRC_ACC_PER_G").ok().and_then(|v| v.parse().ok()).unwrap_or(8192);
+        let gyro_dps: i32 = std::env::var("DRC_GYRO_PER_DPS").ok().and_then(|v| v.parse().ok()).unwrap_or(115);
+        // ~115 cuentas por °/s, medido contra la gravedad. El acelerómetro da positivo hacia la derecha y la 3DS lo
+        // quiere hacia la izquierda; al reflejar ese eje, el giro que concuerda con la gravedad es (-x, +y, -z).
+        let mut signs = [-1, 1, 1, -1, 1, -1];
+        if let Ok(v) = std::env::var("DRC_IMU_SIGNS") {
+            for (i, t) in v.split(',').take(6).enumerate() {
+                signs[i] = if t.trim().starts_with('-') { -1 } else { 1 };
+            }
+        }
+        let f = match OpenOptions::new().write(true).open("/dev/uinput") {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("[drcd/uinput] No se pudo abrir /dev/uinput para el IMU: {e}");
+                return vacio;
+            }
+        };
+        let fd = f.as_raw_fd();
+        unsafe {
+            ioctl(fd, UI_SET_EVBIT, EV_ABS as c_int);
+            ioctl(fd, UI_SET_PROPBIT, INPUT_PROP_ACCELEROMETER);
+            for abs in [ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ] {
+                ioctl(fd, UI_SET_ABSBIT, abs as c_int);
+            }
+        }
+        let mut setup = UinputSetup {
+            id: InputId { bustype: BUS_USB, vendor: 0x057e, product: 0x0331, version: 1 },
+            name: [0; 80],
+            ff_effects_max: 0,
+        };
+        let name = b"Wii U GamePad IMU";
+        setup.name[..name.len()].copy_from_slice(name);
+        let ok = unsafe { ioctl(fd, UI_DEV_SETUP, &setup as *const UinputSetup) } == 0;
+        let mut ok2 = ok;
+        for (code, res, lim) in [
+            (ABS_X, acc_g, acc_g * 8),
+            (ABS_Y, acc_g, acc_g * 8),
+            (ABS_Z, acc_g, acc_g * 8),
+            (ABS_RX, gyro_dps, 8_388_607),
+            (ABS_RY, gyro_dps, 8_388_607),
+            (ABS_RZ, gyro_dps, 8_388_607),
+        ] {
+            let a = UinputAbsSetup {
+                code,
+                absinfo: AbsInfo { value: 0, minimum: -lim, maximum: lim, fuzz: 0, flat: 0, resolution: res },
+            };
+            if unsafe { ioctl(fd, UI_ABS_SETUP, &a as *const UinputAbsSetup) } != 0 {
+                ok2 = false;
+            }
+        }
+        if ok2 && unsafe { ioctl(fd, UI_DEV_CREATE) } == 0 {
+            eprintln!("[drcd/uinput] IMU del GamePad creado ({acc_g} por g, {gyro_dps} por grado/s)");
+            Self { file: Some(f), signs, prev: [i32::MIN; 6], sesgo: SesgoGiro::default() }
+        } else {
+            eprintln!("[drcd/uinput] No se pudo crear el IMU del GamePad");
+            vacio
+        }
+    }
+
+    pub fn update(&mut self, inp: &DrcInputC) {
+        let Some(f) = self.file.as_mut() else {
+            return;
+        };
+        // El paquete trae arriba, derecha, fuera; la 3DS quiere izquierda, fuera, arriba (signos en `signs`).
+        let v = [
+            inp.acc[1], inp.acc[2], inp.acc[0], inp.gyro[1], inp.gyro[2], inp.gyro[0],
+        ];
+        let g = self.sesgo.corregir(&v);
+        let v = [v[0], v[1], v[2], g[0], g[1], g[2]];
+        let codes = [ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ];
+        let mut cambio = false;
+        for i in 0..6 {
+            let x = v[i] * self.signs[i];
+            if x != self.prev[i] {
+                emit(f, EV_ABS, codes[i], x);
+                self.prev[i] = x;
+                cambio = true;
+            }
+        }
+        if cambio {
+            emit(f, EV_SYN, SYN_REPORT, 0);
+        }
+    }
+}
+
+impl Drop for UinputImu {
+    fn drop(&mut self) {
+        if let Some(f) = self.file.take() {
+            unsafe { ioctl(f.as_raw_fd(), UI_DEV_DESTROY) };
+        }
+    }
+}
+
 pub struct UinputTouch {
     file: Option<File>,
     canvas: CanvasMapping,
@@ -662,6 +846,22 @@ pub fn write_status_file(inp: &DrcInputC, volume: i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sesgo_giro_quieto_y_en_movimiento() {
+        let mut s = SesgoGiro::default();
+        for k in 0..SesgoGiro::VENTANA {
+            s.corregir(&[0, -8192, 0, 440 + k % 5, -350, 10]);
+        }
+        let q = s.corregir(&[0, -8192, 0, 442, -350, 10]);
+        assert!(q.iter().all(|x| x.abs() <= 1), "{q:?}");
+        // un giro de verdad no se aprende como cero
+        for k in 0..SesgoGiro::VENTANA * 3 {
+            s.corregir(&[k * 20, -8192, 0, 6000, -350, 10]);
+        }
+        assert_eq!(s.corregir(&[0, -8192, 0, 6442, -350, 10])[0], 6000);
+    }
+
 
     #[test]
     fn stick_and_touch_mapping_matches_cpp() {

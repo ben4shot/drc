@@ -882,8 +882,14 @@ void VideoStreamer::InitEventsAndRun() {
     }
 
     if (tick_grid_on) {
-      const u64 now_us = std::chrono::duration_cast<std::chrono::microseconds>(
-          std::chrono::steady_clock::now().time_since_epoch()).count();
+      // Rejilla de ticks con CLOCK_MONOTONIC_RAW, el mismo reloj con que GetTsf extrapola el TSF. Con
+      // steady_clock (CLOCK_MONOTONIC) timesyncd la aceleraba/frenaba hasta 500 ppm al corregir la hora: los
+      // ticks se desfasaban ~300 us/s del reloj del mando, TsGrid (3 us/tick) no alcanzaba y ts_err llegaba a
+      // -5,5 ms durante minutos (tearing y ráfagas de resync, 2026-12-14). El timerfd sigue en
+      // CLOCK_MONOTONIC con espera relativa, pero se recalcula cada tick desde RAW: el error no se acumula.
+      struct timespec raw;
+      clock_gettime(CLOCK_MONOTONIC_RAW, &raw);
+      const u64 now_us = static_cast<u64>(raw.tv_sec) * 1000000ULL + static_cast<u64>(raw.tv_nsec) / 1000ULL;
       timer_evt->RearmTimer(static_cast<u64>(tick_grid.NextDelayUs(now_us)) * 1000);
       return true;
     }

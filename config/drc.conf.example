@@ -27,17 +27,39 @@ WIIU_REGION="jpn"
 # Dominio regulatorio para la tarjeta (US permite el canal 36 sin DFS; vacío = según WIIU_REGION)
 WIFI_REGDOM="US"
 
-# MAC base del emparejamiento (de ella sale el SSID). Vacío = se genera sola la primera vez con el OUI de WIFI_BASE_OUI
-# y se guarda en /var/lib/drc/base_mac. Solo fíjala si necesitas reproducir un SSID concreto.
+# MAC base del emparejamiento (de ella sale el SSID; el último byte lo fijan los símbolos). Vacío = la MAC de fábrica
+# de WIFI_IFACE; si no se puede leer, una al azar con el OUI de WIFI_BASE_OUI guardada en /var/lib/drc/base_mac.
+# No pongas la MAC de otro equipo (p. ej. la de la Pi en el PC): el adaptador no confirma las tramas del mando.
 #WIFI_BASE_MAC=""
 #WIFI_BASE_OUI="d8:3a:dd"
 
 # Canal Wi-Fi de 5 GHz (canales estándar soportados por GamePad: 36, 40, 44, 48). También lo usa drc_wake.
 # (hostapd usa siempre el driver nl80211 y los datos de Nintendo que pide el mando: no hay nada que configurar.)
+# «auto»: al arrancar, antes de que el mando se conecte, drc-canal (rust/drc-canal) escanea los 5 GHz y elige entre
+# DRC_CHANNELS el canal con menos redes vecinas (cuenta sus canales de 40/80/160 MHz), menos ocupación y menos
+# penalización externa. El resultado queda en start_ap.log.
 WIFI_CHANNEL=36
+# Candidatos para «auto», en orden de preferencia a igualdad (por defecto los no DFS: 36 40 44 48 149 153 157 161).
+#DRC_CHANNELS="36 40 44 48 149 153 157 161"
+# Orden que imprime líneas «canal valor» (0 limpio .. 1 inutilizable) para sumar al puntaje, p. ej. la interferencia
+# del módem de un teléfono.
+#DRC_CHANNEL_PENALTY_CMD=""
 # Canal del AP de vinculación (pair). Vacío = 36, el de la consola y el que vinculaba bien en la Pi; no tiene que
 # coincidir con WIFI_CHANNEL: el mando guarda la red y luego la busca en cualquier canal.
 #DRC_PAIR_CHANNEL=36
+
+# Concurrencia Wi-Fi (mantener internet/red local en la misma tarjeta dual-band mientras se transmite al GamePad):
+#   "auto" -> (por defecto) consulta `iw phy` con drcd:
+#             * Tarjeta DBS (#channels >= 2): crea una interfaz virtual AP (WIFI_AP_IFACE, por defecto drcap0)
+#               en 5 GHz sin desconectar ni tocar WIFI_IFACE (conviene conectar el Wi-Fi en 2,4 GHz).
+#             * Tarjeta de 1 radio (#channels <= 1) con AP+managed: si WIFI_IFACE ya está en un canal 5 GHz
+#               compatible con el GamePad (DRC_CHANNELS), crea drcap0 en ese mismo canal (comparte tiempo de aire).
+#             * Sin soporte concurrente: cae al modo dedicado usando WIFI_IFACE directamente.
+#   "on"   -> exige modo concurrente (aborta si la tarjeta o el canal actual no lo permiten).
+#   "off"  -> modo dedicado tradicional (usa WIFI_IFACE directamente y desconecta NetworkManager).
+WIFI_CONCURRENT="auto"
+# Nombre de la interfaz virtual AP creada en modo concurrente (se borra al cerrar DRC).
+WIFI_AP_IFACE="drcap0"
 
 # Herramienta de gestión Wi-Fi preferida:
 #   "auto"   -> prueba con nmcli e iw automáticamente según estén instalados
@@ -197,6 +219,8 @@ DRC_QP_MIN=12
 DRC_IDR_QP=26
 DRC_AQ=1.0
 DRC_FRAME_MAX=26000
+# Bytes máximos de una imagen completa (IDR), 20000 por defecto: el GamePad rechaza las grandes y nunca se ve nada.
+#DRC_IDR_MAX=20000
 # Precisión del movimiento (subme). 2 en la Pi; en un PC 4 da más detalle (ver examples/pc-usb-rtw89-steam.conf).
 DRC_SUBME=2
 DRC_ALLOW_PSKIP=1
@@ -210,3 +234,22 @@ DRC_ASYNC_ENCODE=1
 # por «;». La última tecla dispara y las anteriores deben estar mantenidas. Botones: A B X Y L R ZL ZR MINUS
 # PLUS HOME L3 R3. Acciones: close (cierra la ventana activa) o cmd:<orden de shell>. Vacío = sin atajos.
 GAMEPAD_BINDS="HOME+X=close"
+
+# Red que recuerda el GamePad, si se vinculó con otro equipo: copia aquí su generated_ap_normal.conf (SSID y clave) y
+# drcd la usa sin repetir --pair. Ruta relativa a este fichero. Los dos equipos no pueden tener el AP a la vez.
+#WIFI_VINCULACION="generated_ap_normal.conf"
+
+# Modo mirror: por defecto el sonido del PC pasa solo al GamePad; "ambos" lo deja sonar también en el PC.
+#DRC_MIRROR_AUDIO="ambos"
+
+# Con `drcd --esperar`: nombre del dispositivo de entrada cuyo botón de encendido (KEY_POWER) enciende también el GamePad
+# con una pulsación corta. Vacío = no. Los nombres salen en /proc/bus/input/devices.
+#DRC_BOTON_ENCENDER=""
+
+# Modos extended y mirror sin Hyprland: usar la pantalla que ya tiene otro compositor (con wlr-screencopy).
+# DISPLAY es su WAYLAND_DISPLAY; la salida se llama como DRC_HYPR_OUTPUT (por defecto DRC-1).
+# PREPARAR (opcional) debe dejarla lista y terminar bien; se ejecuta como el usuario, con DRC_SALIDA, DRC_ANCHO y
+# DRC_ALTO en el entorno. CERRAR es lo que hace «close» en GAMEPAD_BINDS.
+#DRC_ESCRITORIO_DISPLAY="wayland-1"
+#DRC_ESCRITORIO_PREPARAR='wlr-randr --output "$DRC_SALIDA" --custom-mode "${DRC_ANCHO}x$DRC_ALTO"'
+#DRC_ESCRITORIO_CERRAR=""

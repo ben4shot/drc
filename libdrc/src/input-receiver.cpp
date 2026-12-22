@@ -45,7 +45,21 @@ const s16 kDrcStickMax = 3200;
 // to avoid noise.
 const float kStickDeadZone = 0.1;
 
+// Movimiento del GamePad (acelerómetro y giroscopio) del último paquete HID. Va aparte de InputData para no
+// cambiar el tamaño de esa estructura (libdrc.a ya compilada la usa como miembro de InputReceiver).
+std::mutex g_motion_mutex;
+int g_motion_acc[3];
+int g_motion_gyro[3];
+
 }  // namespace
+
+void GetMotion(int acc[3], int gyro[3]) {
+  std::lock_guard<std::mutex> lk(g_motion_mutex);
+  for (int i = 0; i < 3; ++i) {
+    acc[i] = g_motion_acc[i];
+    gyro[i] = g_motion_gyro[i];
+  }
+}
 
 
 // Initial calibration values below are those that the device itself
@@ -207,6 +221,19 @@ void InputReceiver::ProcessInputMessage(const std::vector<byte>& msg) {
   data.audio_volume = msg[14];
   data.power_status = static_cast<InputData::PowerStatus>(msg[4]);
 
+  // Acelerómetro: 3 x s16 little-endian desde el byte 15 (8192 = 1 g). Giroscopio: 3 x s24 little-endian desde el
+  // byte 21. El paquete va sin relleno: volumen 14, acelerómetro 15-20, giroscopio 21-29, magnetómetro 30-35, táctil
+  // 36. Comprobado en reposo: módulo del acelerómetro ~8150 y giro ~0 (en big-endian desde 16/22 daba +-262 grados/s).
+  {
+    std::lock_guard<std::mutex> lk(g_motion_mutex);
+    for (int i = 0; i < 3; ++i) {
+      g_motion_acc[i] = static_cast<s16>((msg[16 + 2 * i] << 8) | msg[15 + 2 * i]);
+      int g = (msg[23 + 3 * i] << 16) | (msg[22 + 3 * i] << 8) | msg[21 + 3 * i];
+      if (g & 0x800000) g -= 0x1000000;
+      g_motion_gyro[i] = g;
+    }
+  }
+
   data.valid = true;
   SetCurrent(data);
 
@@ -217,6 +244,10 @@ void InputReceiver::ProcessInputMessage(const std::vector<byte>& msg) {
 }
 
 void InputReceiver::ProcessInputTimeout() {
+  {
+    std::lock_guard<std::mutex> lk(g_motion_mutex);
+    for (int i = 0; i < 3; ++i) g_motion_acc[i] = g_motion_gyro[i] = 0;
+  }
   SetCurrent(InputData());
 }
 

@@ -90,3 +90,10 @@ latencia ≈ 3 ms). El valor óptimo para `rtw89` no está medido **[mando]**.
 | 2 | 950×488 | 640 (4:3) | 203 |
 
 El modo 2 es el de la cámara con `display≠0` ([camara.md](camara.md)).
+
+## Tamaño máximo de un IDR
+
+El mando rechaza los IDR grandes y pide otro sin parar. En `mirror`, con un escritorio lleno de texto, `DRC_IDR_QP=26`
+fijo daba IDR de ~29 KB: 40-50 resync/s y ninguna imagen (mando real, 2026-12-21). El límite exacto no está medido.
+`DRC_IDR_MAX` (20000 B por defecto, `idr-cap.h`) recodifica con más QP el que se pasa y baja el tope, hasta 6000 B, si
+los rechazos siguen. En el registro, el síntoma es `resync` alto con `idr=4` o más por segundo de forma continua.

@@ -465,8 +465,14 @@ cleanup() {
     pkill -9 -f "drc_ap.py" 2>/dev/null || true
     pkill -9 -f hostapd 2>/dev/null || true
     
-    # Limpiar solo la interfaz wlan0, preservando eth0
+    # Limpiar solo la interfaz del AP, preservando eth0 y la interfaz STA en modo concurrente
     ip addr flush dev "${IFACE}" 2>/dev/null || true
+    # Borrar drcap0 y restaurar el escaneo del cliente: cada cosa por separado (una puede haberse hecho sin la otra)
+    if { [ "${DRC_VIF_CREATED:-0}" = "1" ] || [ "${DRC_SCAN_24_RESTRICTED:-0}" = "1" ]; } && [ -x "${DRCD_BIN:-}" ]; then
+        _down_args=(--wifi-down --iface "${STA_IFACE:-}" --ap-iface "${DRC_AP_IFACE:-${IFACE}}")
+        [ "${DRC_SCAN_24_RESTRICTED:-0}" = "1" ] && _down_args+=(--restrict-scan-24)
+        "${DRCD_BIN}" "${_down_args[@]}" 2>/dev/null || true
+    fi
     rm -f "${CONF_DIR}/start_drc.pid"
     rm -rf "${XDG_RUNTIME_DIR}/wayland-*" 2>/dev/null || true
     rm -f ./- /tmp/- 2>/dev/null || true
@@ -475,6 +481,47 @@ cleanup() {
 }
 
 trap cleanup INT TERM EXIT
+
+# 0a. Concurrencia Wi-Fi (AP virtual drcap0 + STA en la misma tarjeta dual-band) gestionada por drcd
+STA_IFACE="${IFACE}"
+DRC_VIF_CREATED=0
+DRC_SCAN_24_RESTRICTED=0
+DRC_FORCED_CHANNEL=""
+DRCD_BIN="${SCRIPT_DIR}/../build_local/prefix/bin/drcd"
+_wifi_conc="$(printf '%s' "${WIFI_CONCURRENT:-auto}" | tr '[:upper:]' '[:lower:]')"
+case "${_wifi_conc}" in on|1|true|si|yes) _wifi_conc=on ;; off|0|false|no) _wifi_conc=off ;; *) _wifi_conc=auto ;; esac
+if [ "${_wifi_conc}" != "off" ] && [ ! -x "${DRCD_BIN}" ]; then
+    if [ "${_wifi_conc}" = "on" ]; then
+        echo "[!] WIFI_CONCURRENT=on: falta ${DRCD_BIN} (compílalo con: bash drchost/build_local.sh --rust)." >&2
+        exit 2
+    fi
+    echo "[!] Falta ${DRCD_BIN}: sin concurrencia Wi-Fi; modo dedicado (${STA_IFACE} se desconecta). Compílalo con: bash drchost/build_local.sh --rust" >&2
+elif [ "${_wifi_conc}" != "off" ]; then
+    _plan_args=(--wifi-plan --conf "${DRC_CONF_FILE}" --iface "${STA_IFACE}")
+    [ -n "${WIFI_CONCURRENT:-}" ] && _plan_args+=(--concurrent "${WIFI_CONCURRENT}")
+    [ -n "${WIFI_AP_IFACE:-}" ] && _plan_args+=(--ap-iface "${WIFI_AP_IFACE}")
+    if _plan_out="$("${DRCD_BIN}" "${_plan_args[@]}")"; then
+        eval "${_plan_out}"
+        if [ "${DRC_CREATE_VIF:-0}" = "1" ] && [ -n "${DRC_AP_IFACE:-}" ]; then
+            _up_args=(--wifi-up --conf "${DRC_CONF_FILE}" --iface "${STA_IFACE}" --ap-iface "${DRC_AP_IFACE}")
+            [ "${DRC_RESTRICT_SCAN_24:-0}" = "1" ] && _up_args+=(--restrict-scan-24)
+            if _up_out="$("${DRCD_BIN}" "${_up_args[@]}")"; then
+                eval "${_up_out}"
+                IFACE="${DRC_AP_IFACE}"
+                [ "${ENABLE_PACING_FQ:-1}" = "1" ] && PACING_QDISC_CMD="tc qdisc replace dev ${IFACE} root fq"
+                [ -n "${DRC_FORCED_CHANNEL:-}" ] && export DRC_CHANNEL="${DRC_FORCED_CHANNEL}"
+            elif [ "${_wifi_conc}" = "on" ]; then
+                echo "[!] WIFI_CONCURRENT=on: no se pudo crear la interfaz virtual ${DRC_AP_IFACE} en ${STA_IFACE}." >&2
+                exit 2
+            else
+                echo "[!] No se pudo crear la interfaz virtual ${DRC_AP_IFACE}; continuando en modo dedicado (${STA_IFACE})." >&2
+            fi
+        fi
+    elif [ "${_wifi_conc}" = "on" ]; then
+        echo "[!] WIFI_CONCURRENT=on: no se pudo activar concurrencia Wi-Fi en ${STA_IFACE}." >&2
+        exit 2
+    fi
+fi
 
 # 0. Asegurar chip Wi-Fi limpio antes de arrancar AP
 reset_wifi
@@ -554,7 +601,23 @@ printf '%s\n' "${ASOUND_CONF}" > /etc/asound.conf
 
 fi
 
-# 2. Iniciar punto de acceso y DHCP en segundo plano
+# 2. Canal del AP: con WIFI_CHANNEL=auto (o sin definir) lo elige drc-canal escaneando los 5 GHz ahora, antes de que el
+# mando se conecte (redes vecinas, ocupación y DRC_CHANNEL_PENALTY_CMD; ver rust/drcd/src/canal.rs).
+_canal_conf="$(sed -n "s/^WIFI_CHANNEL=[\"']\{0,1\}\([A-Za-z0-9]*\).*/\1/p" "${DRC_CONF_FILE}" 2>/dev/null | tail -1)"
+if [ -z "${DRC_CHANNEL:-}" ] && { [ -z "${_canal_conf}" ] || [ "${_canal_conf}" = "auto" ]; }; then
+    _elegir=""
+    if [ -x "${SCRIPT_DIR}/../build_local/prefix/bin/drc-canal" ]; then
+        _elegir="${SCRIPT_DIR}/../build_local/prefix/bin/drc-canal"
+    elif [ -x "${SCRIPT_DIR}/../build_local/prefix/bin/drcd" ]; then
+        _elegir="${SCRIPT_DIR}/../build_local/prefix/bin/drcd --elegir-canal"
+    fi
+    [ -n "${_elegir}" ] && DRC_CHANNEL="$(${_elegir} --conf "${DRC_CONF_FILE}" --iface "${STA_IFACE:-${IFACE}}" 2>>"${LOG_FILE}" | tail -1)"
+    case "${DRC_CHANNEL}" in ''|*[!0-9]*) DRC_CHANNEL=36; echo "[!] No se pudo elegir canal (falta drc-canal): uso el 36." >&2 ;; esac
+    export DRC_CHANNEL
+    echo "[*] Canal del GamePad elegido: ${DRC_CHANNEL}"
+fi
+
+# 3. Iniciar punto de acceso y DHCP en segundo plano
 echo "[*] ${CONF_SUMMARY}"
 echo "[*] Iniciando AP y DHCP para Wii U GamePad..."
 python3 "${SCRIPT_DIR}/drc_ap.py" --start-ap --iface "${IFACE}" --out-dir "${CONF_DIR}" --timeout "${TIMEOUT_SECS}" >> "${LOG_FILE}" 2>&1 &
@@ -718,6 +781,14 @@ if [ "${HOST_HYPR}" = "1" ]; then
         fi
     elif [ "${MODE}" = "separate" ]; then hypr_ignore_touch; fi
     hypr_restore_session_env
+fi
+
+# Clave Wake-on-WLAN: el mando la genera al vincularse (con la MAC del AP de --pair) y solo se puede leer con una
+# sesión abierta. La primera sesión tras un --pair la guarda en /var/lib/drc/wowl.conf para poder ENCENDER el mando
+# desde el PC (tools/reenvio_encendido.py --clave). DRC_SAVE_WOWL=0 lo desactiva.
+_WOWL_CONF=/var/lib/drc/wowl.conf
+if [ "${DRC_SAVE_WOWL:-1}" = "1" ] && { [ ! -s "${_WOWL_CONF}" ] || [ /var/lib/drc/generated_ap_normal.conf -nt "${_WOWL_CONF}" ]; }; then
+    python3 "${SCRIPT_DIR}/../tools/leer_clave_wowl.py" --guardar-conf "${_WOWL_CONF}" --esperar 90 >> "${LOG_FILE}" 2>&1 &
 fi
 
 while kill -0 "${STREAM_PID}" 2>/dev/null; do

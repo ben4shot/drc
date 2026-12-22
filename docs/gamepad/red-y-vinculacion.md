@@ -12,7 +12,7 @@ El mando se vincula por **WPS con PIN**. El usuario introduce en el mando 4 sím
 | 3 | ♣ |
 
 A partir de los 4 dígitos `d0 d1 d2 d3` y de la MAC base del punto de acceso **[mando]** (`drchost/drc_ap.py`,
-`derive_pairing_mac_and_ssid`):
+`derive_pairing_mac_and_ssid`, y `rust/drcd/src/vincular.rs`, que es `drcd --vincular`, confirmado en el mando el 2026-12-21):
 
 - **PIN WPS** = `d0 d1 d2 d3` seguido de `5678` (♥♣♠♦ → `13025678`).
 - **MAC del AP de vinculación**: la MAC base con el último byte = `d0<<6 | d1<<4 | d2<<2 | d3`.
@@ -29,6 +29,8 @@ Cómo elige el mando la red al vincular **[firmware]** (LVC `FUN_0001f4cc`): esc
 **El AP de vinculación tiene que anunciar el WPS con el OUI de Nintendo** **[firmware]** **[mando]**: la lista del escaneo (`FUN_0007f464` → `FUN_0007f28e`) solo conserva los AP con un IE `dd .. a4 c0 e1 f4` (el IE de WPS con el OUI de Nintendo en vez de `00 50 f2 04`) y exige también el IE de Broadcom `00 90 4c` tipo 7 (`FUN_0007f324`). Dentro de ese IE lee los atributos WPS de siempre: versión (0x104a), estado (0x1044), registrador seleccionado (0x1041) e ID de contraseña (0x1012; 4 = pulsador). Sin él, el mando escanea, no ve ningún AP válido, muestra un error y vuelve a la pantalla de los símbolos, sin mandar ni una trama al AP. `drchost/patch_hostap_drc.py` hace que hostapd añada una copia con ese OUI de cada IE de WPS en el beacon y la probe response; con ella el mando vincula (PC con el TP-Link, 2026-11-17: M1–M8 y `WPS-REG-SUCCESS`).
 
 `drc` levanta el AP de vinculación en el **canal 36** (`DRC_PAIR_CHANNEL`), aparte del de la transmisión (`WIFI_CHANNEL`) **[mando]**: en la Raspberry Pi se vinculaba bien en el 36; con el AP en el 40 (PC con TP-Link) el mando, tras pulsar SYNC, no envió ninguna trama en ese canal. Que el mando solo busque en el 36 durante la vinculación es una **[hipótesis]**.
+
+**hostapd tiene que descartar las retransmisiones de auth/assoc** **[mando]** (2026-12-13, PC con el TP-Link): el mando llegaba a asociarse pero no vinculaba. Repetía la misma auth y la misma assoc hasta 7 veces, con el bit retry y el mismo número de secuencia (es decir, no recibía nuestro ACK). drc-hostap (2.1) tomaba cada copia como una asociación nueva: borraba la estación y reiniciaba el 802.1X justo después de enviar el EAP-Request/Identity, así que el WPS nunca pasaba de ahí. `patch_hostap_drc.py` añade el descarte que trae hostapd ≥ 2.4 (misma SA, mismo tipo, mismo `seq_ctrl` y bit retry). Con eso el mando ya no se reiniciaba, pero seguía sin contestar al EAP. **La causa era la MAC**: `config/drc.conf` fijaba `WIFI_BASE_MAC` a la de la Pi (`d8:3a:dd:56:c5:00`) y con ella el TP-Link no confirmaba las tramas del mando. Con su propia MAC de fábrica (`02:75:0c:00:00:..`, aun cambiando el último byte por los símbolos) vinculó a la primera (M1–M8, `WPS-REG-SUCCESS`). Por eso `resolve_base_mac` usa ahora por defecto la MAC de fábrica del adaptador. Por qué el rtw89 no confirma con una MAC entera ajena no está aclarado **[hipótesis abierta]**.
 
 ## El enlace de la consola [consola]
 

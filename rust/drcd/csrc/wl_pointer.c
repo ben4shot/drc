@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
@@ -25,6 +26,7 @@ typedef struct {
     } outputs[MAX_VP_OUTPUTS];
     int n_outputs;
     bool down;
+    bool dead;
 } WlPointer;
 
 static uint32_t now_ms(void) {
@@ -83,7 +85,7 @@ static const struct wl_registry_listener kVpRegListener = {
 WlPointer* wl_pointer_open(const char* output_name) {
     WlPointer* p = (WlPointer*)calloc(1, sizeof(WlPointer));
     if (!p) return NULL;
-    p->dpy = wl_display_connect(NULL);
+    p->dpy = wl_display_connect(getenv("DRC_PUNTERO_DISPLAY"));   // sin definir: el de WAYLAND_DISPLAY
     if (!p->dpy) { free(p); return NULL; }
 
     p->reg = wl_display_get_registry(p->dpy);
@@ -115,8 +117,18 @@ WlPointer* wl_pointer_open(const char* output_name) {
     return p;
 }
 
+// wl_display_flush no marca error en la conexión con EPIPE: se anota aquí.
+static void vp_flush(WlPointer* p) {
+    if (wl_display_flush(p->dpy) < 0 && errno != EAGAIN) p->dead = true;
+}
+
+int wl_pointer_dead(WlPointer* p) {
+    if (!p || !p->dpy) return 1;
+    return p->dead || wl_display_get_error(p->dpy) != 0;
+}
+
 void wl_pointer_update(WlPointer* p, int pressed, uint32_t x, uint32_t y, uint32_t extent_x, uint32_t extent_y) {
-    if (!p || !p->ptr) return;
+    if (!p || !p->ptr || p->dead) return;
     bool want_down = pressed != 0;
     uint32_t t = now_ms();
     if (want_down) {
@@ -124,24 +136,24 @@ void wl_pointer_update(WlPointer* p, int pressed, uint32_t x, uint32_t y, uint32
         zwlr_virtual_pointer_v1_frame(p->ptr);
         if (!p->down) {
             // Dejar que el compositor mueva el foco antes del clic (como touch2pointer.c)
-            wl_display_roundtrip(p->dpy);
+            if (wl_display_roundtrip(p->dpy) < 0) { p->dead = true; return; }
             usleep(12000);
             zwlr_virtual_pointer_v1_button(p->ptr, now_ms(), BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
             zwlr_virtual_pointer_v1_frame(p->ptr);
             p->down = true;
         }
-        wl_display_flush(p->dpy);
+        vp_flush(p);
     } else if (p->down) {
         zwlr_virtual_pointer_v1_button(p->ptr, t, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
         zwlr_virtual_pointer_v1_frame(p->ptr);
-        wl_display_flush(p->dpy);
+        vp_flush(p);
         p->down = false;
     }
 }
 
 void wl_pointer_close(WlPointer* p) {
     if (!p) return;
-    if (p->ptr && p->down) {
+    if (p->ptr && p->down && !p->dead) {
         zwlr_virtual_pointer_v1_button(p->ptr, now_ms(), BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
         zwlr_virtual_pointer_v1_frame(p->ptr);
         wl_display_flush(p->dpy);

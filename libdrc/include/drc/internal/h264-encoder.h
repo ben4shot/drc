@@ -72,6 +72,7 @@ class H264Encoder {
   void ProcessNalUnit(FrameSlot* slot, x264_nal_t* nal);
   static void ProcessNalUnitTrampoline(x264_t* h, x264_nal_t* nal, void* arg);
 
+  const H264ChunkArray& EncodeOnce(const std::vector<byte>& frame, bool idr, int idr_qp);
   const H264ChunkArray& TakeOutput(x264_picture_t* output);
 
   void CreateEncoder();

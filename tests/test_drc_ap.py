@@ -528,6 +528,21 @@ def test_resolve_base_mac_prioriza_argumento_y_config(tmp_path):
     assert resolve_base_mac(None, {"WIFI_BASE_OUI": "a4:c0:e1"}, tmp_path).startswith("a4:c0:e1:")
 
 
+def test_resolve_base_mac_usa_la_mac_de_fabrica_del_adaptador(tmp_path, monkeypatch):
+    """Sin WIFI_BASE_MAC la MAC sale del propio adaptador, no de una inventada (con la MAC entera de otro equipo el
+    TP-Link no confirmaba las tramas del mando y no vinculaba, 2026-12-13). Si no se puede leer, la de siempre."""
+    import drchost.drc_ap as ap
+    monkeypatch.setattr(ap, "get_wlan_mac", lambda iface: "02:75:0c:00:00:4f")
+    assert ap.resolve_base_mac(None, {}, tmp_path, iface="wlp6s0f3u3") == "02:75:0c:00:00:4f"
+    assert ap.resolve_base_mac(None, {"WIFI_BASE_MAC": "11:22:33:44:55:00"}, tmp_path, iface="x") == "11:22:33:44:55:00"
+    assert not (tmp_path / "base_mac").exists()
+
+    def falla(iface):
+        raise RuntimeError("sin MAC")
+    monkeypatch.setattr(ap, "get_wlan_mac", falla)
+    assert ap.resolve_base_mac(None, {}, tmp_path, iface="x").startswith("d8:3a:dd:")
+
+
 def test_cage_ofrece_la_resolucion_del_mando_antes_de_arrancar_la_app():
     """Los juegos ven la pantalla de cage: debe ser 854x480 (la del mando) antes de que arranque Steam."""
     from drchost.drc_ap import cage_argv
@@ -560,6 +575,10 @@ def test_aviso_red_normal_solo_con_tramas_del_mando():
     probe = f"nl80211: MLME event frame - hexdump(len=123): 40 00 00 00 ff ff ff ff ff ff 02 aa bb cc dd ee ff ff ff ff ff ff 30 00 00 10 {hx} 01 08"
     assert gamepad_wants_normal_network(probe, ssid)
     assert gamepad_wants_normal_network("nl80211: Data/PS-poll frame from 02:aa:bb:cc:dd:ee", ssid)
+    # nuestra probe response (TX status) lleva el Device Name WPS = WiiU<mac>: no es el mando buscando su red
+    resp = (f"nl80211: MLME event frame - hexdump(len=448): 50 00 00 00 02 aa bb cc dd ee d8 3a dd 12 34 00 "
+            f"d8 3a dd 12 34 00 00 00 10 11 00 10 {hx} 10 08")
+    assert not gamepad_wants_normal_network(resp, ssid)
 
 
 def test_hostapd_sin_canal_da_un_error_que_se_entiende():

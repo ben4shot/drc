@@ -6,7 +6,7 @@ El mando, al encenderse, emite una ráfaga (~220-830 copias en 50-200 ms) de una
 descifrarla: tipo, destino, tamaño y PN=1 + la cadencia bastan. Con `wlan1` en monitor se vigila y, al verla,
 se devuelve la interfaz a modo gestionado y se arranca `drc` (que levanta el AP; el mando se asocia solo).
 
-Uso (root):  drc_wake.py [--iface wlan1] [--canal 36] [--mando cc:fb:65:bf:44:29]
+Uso (root):  drc_wake.py [--iface wlan1] [--canal 36] [--mando aa:bb:cc:dd:ee:01]
 """
 import argparse
 import os

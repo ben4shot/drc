@@ -29,6 +29,7 @@ def _code_text():
     files += list((REPO / "src").rglob("*.[ch]*")) + list((REPO / "libdrc" / "src").rglob("*.cpp"))
     files += list((REPO / "libdrc" / "include").rglob("*.h")) + list((REPO / "apps").rglob("*.py"))
     files += list((REPO / "tools").rglob("*.py"))
+    files += list((REPO / "rust").glob("*/src/*.rs"))
     return "\n".join(p.read_text(errors="replace") for p in files if p.name not in ("drc_ctl.py", "drc_gui.py"))
 
 

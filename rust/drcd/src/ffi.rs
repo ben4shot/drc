@@ -39,6 +39,8 @@ pub struct DrcInputC {
     pub battery_charge: u8,
     pub audio_volume: u8,
     pub power_status: u8,
+    pub acc: [i32; 3],
+    pub gyro: [i32; 3],
 }
 
 pub type PwAudioCb = extern "C" fn(samples: *const i16, count: usize, user_data: *mut c_void);
@@ -54,6 +56,11 @@ extern "C" {
     pub fn drc_bridge_poll_input(h: *mut DrcBridgeRaw, out: *mut DrcInputC);
     pub fn drc_bridge_get_volume() -> c_int;
     pub fn drc_bridge_ctl_loop(h: *mut DrcBridgeRaw);
+    pub fn drc_bridge_ctl_line(h: *mut DrcBridgeRaw, line: *const c_char);
+    pub fn drc_bridge_command(
+        h: *mut DrcBridgeRaw, service: c_int, method: c_int, payload: *const u8, len: usize, out: *mut u8, cap: usize,
+        timeout_ms: c_int,
+    ) -> c_int;
     pub fn drc_bridge_ctl_stop(h: *mut DrcBridgeRaw);
 
     pub fn wl_capture_open(
@@ -62,6 +69,7 @@ extern "C" {
         prefer_gpu: c_int,
     ) -> *mut WlCaptureRaw;
     pub fn wl_capture_close(c: *mut WlCaptureRaw);
+    pub fn wl_capture_dead(c: *mut WlCaptureRaw) -> c_int;
     pub fn wl_capture_grab(
         c: *mut WlCaptureRaw,
         out_yuv: *mut u8,
@@ -92,6 +100,7 @@ extern "C" {
         extent_y: u32,
     );
     pub fn wl_pointer_close(p: *mut WlPointerRaw);
+    pub fn wl_pointer_dead(p: *mut WlPointerRaw) -> c_int;
 }
 
 pub struct DrcStreamer {
@@ -150,6 +159,23 @@ impl DrcStreamer {
         unsafe { drc_bridge_ctl_loop(self.raw) }
     }
 
+    /// Una orden de /tmp/drc_ctl enviada desde dentro (`set lcd_on 0`...).
+    pub fn ctl_line(&self, orden: &str) {
+        if let Ok(c) = CString::new(orden) {
+            unsafe { drc_bridge_ctl_line(self.raw, c.as_ptr()) }
+        }
+    }
+
+    /// Manda un comando al mando y espera su respuesta; `None` si falla o no contesta en `ms`.
+    pub fn comando(&self, servicio: i32, metodo: i32, datos: &[u8], ms: i32) -> Option<Vec<u8>> {
+        let mut out = vec![0u8; 2048];
+        let n = unsafe {
+            drc_bridge_command(self.raw, servicio, metodo, datos.as_ptr(), datos.len(), out.as_mut_ptr(), out.len(), ms)
+        };
+        out.truncate(usize::try_from(n).ok()?);
+        Some(out)
+    }
+
     pub fn ctl_stop(&self) {
         unsafe { drc_bridge_ctl_stop(self.raw) }
     }
@@ -198,6 +224,11 @@ impl WlCapture {
             ));
         }
         Ok(Self { raw })
+    }
+
+    /// La conexión con el compositor se cortó (p. ej. se reinició el compositor): hay que reabrir.
+    pub fn is_dead(&self) -> bool {
+        unsafe { wl_capture_dead(self.raw) != 0 }
     }
 
     pub fn grab<'a>(&'a mut self, out_yuv: &mut [u8]) -> Option<GrabResult<'a>> {
@@ -263,6 +294,10 @@ impl WlPointer {
         } else {
             Some(Self { raw })
         }
+    }
+
+    pub fn is_dead(&self) -> bool {
+        unsafe { wl_pointer_dead(self.raw) != 0 }
     }
 
     pub fn update(&mut self, pressed: bool, x: i32, y: i32, extent_x: u32, extent_y: u32) {
