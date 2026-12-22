@@ -124,7 +124,7 @@ inline TouchCoord map_touch(float ts_x, float ts_y, const TouchCalib& c) {
 
 // Lienzo del táctil/lápiz. En extended, si nadie lo da (--canvas-*/--offset-*), el de la Pi: 1920x1080 + el mando a
 // la derecha (2774x1080, offset 1920), donde el compositor reparte el dispositivo por todo el escritorio. Si el
-// compositor asigna el dispositivo al monitor del mando (Hyprland: hypr_map_touch), start_drc.sh da 854x480.
+// compositor asigna el dispositivo al monitor del mando (Hyprland: hypr_map_touch), se da 854x480.
 inline CanvasMapping resolve_canvas(const std::string& mode, const CanvasMapping& canvas, bool explicit_canvas) {
     if (mode == "extended" && !explicit_canvas) return {2774, 1080, 1920, 0};
     return canvas;

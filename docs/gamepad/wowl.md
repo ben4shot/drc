@@ -47,7 +47,7 @@ solo manda probes por todos los canales, sin la ráfaga.
 `drcd --esperar` (`rust/drcd/src/espera.rs`) hace lo mismo sin Python, fijo en el canal de la última sesión
 (`/var/lib/drc/ultimo_canal`): ahí sale la ráfaga, y los probes pasan por todos. Sin confirmar aún en el mando.
 
-Captura en el PC: `sudo python3 tools/wowl_captura.py` (con la sesión parada).
+Captura en el PC: `sudo python3 archivo/wowl_captura.py` (con la sesión parada).
 
 ## La consola enciende el mando [firmware]
 
@@ -63,7 +63,7 @@ Ethernet** (plantilla en `LVC.bin` 0xb0af4) = la MAC WoWL guardada. Con 14 B de 
 
 ## Cómo la enciende la consola, visto en el aire (2026-12-13) [consola + mando]
 
-Captura: `~/drc_capturas/encendido-20261213-123354.pcap` (`tools/captura_encendido.py`, TP-Link en monitor, canal 48).
+Captura: `~/drc_capturas/encendido-20261213-123354.pcap` (`archivo/captura_encendido.py`, TP-Link en monitor, canal 48).
 Consola `40:d2:8a:00:00:01`, mando `aa:bb:cc:dd:ee:01`. Se vieron dos encendidos.
 
 - La consola manda una **ráfaga** de QoS data **FromDS**, protegida, de **67 B**: FC `88 42`, duración `0x003c`,
@@ -89,7 +89,7 @@ Consola `40:d2:8a:00:00:01`, mando `aa:bb:cc:dd:ee:01`. Se vieron dos encendidos
 
 ## RESUELTO: encender el mando desde el PC reenviando la trama (2026-12-13) [consola + mando]
 
-`tools/reenvio_encendido.py` **enciende el mando desde el PC (TP-Link, rtw89)** reenviando EN EL AIRE la trama de 67 B
+`archivo/reenvio_encendido.py` **enciende el mando desde el PC (TP-Link, rtw89)** reenviando EN EL AIRE la trama de 67 B
 capturada de la consola (`encendido-*.pcap`), tal cual, repitiéndola con la secuencia subiendo como hace la consola.
 
 Esto cierra lo que quedaba abierto:
@@ -109,7 +109,7 @@ la pareja antes de que el mando deje de responder al reenvío.
 **2026-12-07:** el aviso del propio mando (ráfaga ToDS de `~/drc_capturas/wowl_mando.pcap`) **sí se descifra** con la
 clave de `(1,0x08)` y el nonce estándar de CCMP (prioridad 7, A2 = mando, PN = 1). Cuerpo: `00 d8:3a:dd:56:c5:00` + 18
 ceros. El intento de la Pi fallaba porque ponía la MAC en el byte 15 del cuerpo, no en el 1 (ya corregido en
-`drc_wowl.py`). `descifrar()` no lo veía porque el **MIC no cuadra** con la AAD estándar. Se probó sin éxito:
+`archivo/drc_wowl.py`). `descifrar()` no lo veía porque el **MIC no cuadra** con la AAD estándar. Se probó sin éxito:
 - los 65 536 valores de FC;
 - la cabecera cruda;
 - con y sin QoS, SC y duración;
@@ -137,7 +137,7 @@ tiene modo monitor.
   quedó desplazado un registro: el id de cada nombre es el que figura en la fila siguiente.
 - El MIC del aviso sigue sin cuadrar con nada probado. Además de lo de arriba: direcciones intercambiadas o en cero,
   largo de B0 de 0 a 79, prefijos SNAP o Ethernet en el mensaje, y la cabecera cruda como AAD.
-- Prueba desde el POCO F3 (`drc_wowl_nl.py`, 2026-12-07): con el mando apagado, el AP en el canal 36 emite 51 B por
+- Prueba desde el POCO F3 (`archivo/drc_wowl_nl.py`, 2026-12-07): con el mando apagado, el AP en el canal 36 emite 51 B por
   trama (QoS 26 + cuerpo 25, sin SNAP). El mando confirma la mayoría (42 de 50), pero **no se enciende**.
 
 ### Captura en el aire de la prueba desde el POCO F3 (2026-12-07)
@@ -163,7 +163,7 @@ estándar válido) y el mando responde con ACK y CTS, pero no se enciende. Dos h
 
 ### Trama generada con la clave de la vinculación con el PC (2026-12-13)
 - Con `raw 4 1 05` el mando queda escuchando en el **canal de la sesión** (40) y confirma (ACK) la trama generada
-  (`reenvio_encendido.py --clave`), pero **no se enciende**. Tampoco con PN alto (`--pn 0x10000000000`): no es el
+  (`archivo/reenvio_encendido.py --clave`), pero **no se enciende**. Tampoco con PN alto (`--pn 0x10000000000`): no es el
   contador de repetición.
 - Cabecera idéntica a la de la consola: `88 42`, duración `0x3c`, QoS `07 00`, CCMP PN = 1, KeyID 0, 67 B.
 - El cuerpo de la consola **no es fijo**: en una misma ráfaga (misma clave y PN) hay dos contenidos cifrados que

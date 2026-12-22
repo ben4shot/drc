@@ -11,9 +11,9 @@ vinculado): guarda todas las tramas del canal en un pcap (radiotap) que se escri
 3. Ctrl+C para terminar: devuelve la interfaz a managed y a NetworkManager.
 
 Uso (con la sesión de drc parada):
-  sudo python3 tools/captura_vinculo.py [--iface wlp6s0f3u3] [--canal 36] [--saltar] [--salida ~/drc_capturas]
+  sudo python3 archivo/captura_vinculo.py [--iface wlp6s0f3u3] [--canal 36] [--saltar] [--salida ~/drc_capturas]
 Sin root, para leer una captura ya hecha:
-  python3 tools/captura_vinculo.py --analizar ~/drc_capturas/vinculo-AAAAMMDD-HHMMSS.pcap
+  python3 archivo/captura_vinculo.py --analizar ~/drc_capturas/vinculo-AAAAMMDD-HHMMSS.pcap
 """
 import argparse
 import os
@@ -436,7 +436,7 @@ def main(argv=None):
     if a.analizar:
         return analizar(a.analizar)
     if os.geteuid() != 0:
-        sys.exit("Hace falta root: sudo python3 tools/captura_vinculo.py")
+        sys.exit("Hace falta root: sudo python3 archivo/captura_vinculo.py")
     return capturar(a)
 
 

@@ -21,11 +21,11 @@ Formato: `libdrc/web/docs/re/sc-input.rst` y `libdrc/include/drc/input.h`.
 
 ## Cómo llega a Linux en `drc` [mando]
 
-`drc_stream` crea dispositivos `uinput`:
+`drcd` crea dispositivos `uinput`:
 
 - un mando estándar (botones, sticks; Steam lo reconoce);
 - «Wii U GamePad Touchscreen» (pantalla táctil), o «Wii U GamePad Pen» (tableta con presión) en modo lápiz;
-- los sensores (acelerómetro y giroscopio) los lee el probador (`tools/gamepad_test.py`) del UDP directamente.
+- los sensores (acelerómetro y giroscopio) los lee el probador (`drc-app probador`) de los paquetes que le pasa `drcd`.
 
 ## Botones de la tapa del mando
 

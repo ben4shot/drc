@@ -1,4 +1,4 @@
-// Canal de control de drc_stream: una orden por línea en la FIFO /tmp/drc_ctl (ver drc/internal/pad-control.h).
+// Canal de control: una orden por línea en la FIFO /tmp/drc_ctl (ver drc/internal/pad-control.h).
 //   echo "get battery" > /tmp/drc_ctl ; echo "set sensorbar 1" > /tmp/drc_ctl ; echo "vibrate 300" > /tmp/drc_ctl
 // Las respuestas se añaden a /tmp/drc_ctl.out como «nombre ok <hex>» o «nombre fallo».
 

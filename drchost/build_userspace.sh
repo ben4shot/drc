@@ -8,7 +8,6 @@ TARGET_HOST=""
 BUILD_X264=0
 BUILD_HOSTAP=0
 BUILD_LIBDRC=0
-BUILD_STREAM=0
 
 for arg in "$@"; do
     case "$arg" in
@@ -21,14 +20,10 @@ for arg in "$@"; do
         --libdrc)
             BUILD_LIBDRC=1
             ;;
-        --stream)
-            BUILD_STREAM=1
-            ;;
         --all)
             BUILD_X264=1
             BUILD_HOSTAP=1
             BUILD_LIBDRC=1
-            BUILD_STREAM=1
             ;;
         *@*|192.*)
             TARGET_HOST="$arg"
@@ -45,14 +40,14 @@ if [ -z "${TARGET_HOST}" ]; then
     [ -n "${TARGET_HOST}" ] || { echo "Indica el equipo de compilación: usuario@host (o DRC_BUILD_HOST)." >&2; exit 1; }
 fi
 
-if [ "${BUILD_X264}" -eq 0 ] && [ "${BUILD_HOSTAP}" -eq 0 ] && [ "${BUILD_LIBDRC}" -eq 0 ] && [ "${BUILD_STREAM}" -eq 0 ]; then
+if [ "${BUILD_X264}" -eq 0 ] && [ "${BUILD_HOSTAP}" -eq 0 ] && [ "${BUILD_LIBDRC}" -eq 0 ]; then
     # Por defecto compilar todo si no se especifica componente
     BUILD_X264=1
 fi
 
 echo "=== Configuración de compilación userspace DRC ==="
 echo "Host destino: ${TARGET_HOST}"
-echo "Componentes: x264=${BUILD_X264}, hostap=${BUILD_HOSTAP}, libdrc=${BUILD_LIBDRC}, stream=${BUILD_STREAM}"
+echo "Componentes: x264=${BUILD_X264}, hostap=${BUILD_HOSTAP}, libdrc=${BUILD_LIBDRC}"
 
 # 1. Compilación de x264 con soporte DRC y NEON AArch64
 if [ "${BUILD_X264}" -eq 1 ]; then
@@ -168,38 +163,6 @@ test -f /usr/local/lib/libdrc.so
 test -f /usr/local/include/drc/streamer.h
 test -f /usr/local/include/drc/internal/h264-encoder.h
 echo "libdrc instalada con éxito en /usr/local"
-EOF
-fi
-
-# 4. Compilación e instalación de drc_stream
-if [ "${BUILD_STREAM}" -eq 1 ]; then
-    echo "=== Sincronizando drc_stream hacia ${TARGET_HOST}:~/drc-build/drc_stream ==="
-    ssh -o BatchMode=yes "${TARGET_HOST}" "mkdir -p ~/drc-build/drc_stream"
-    rsync -avz --delete "${SCRIPT_DIR}/../src/drc_stream/" "${TARGET_HOST}:~/drc-build/drc_stream/"
-
-    echo "=== Instalando dependencias y compilando drc_stream en ${TARGET_HOST} ==="
-    ssh -o BatchMode=yes "${TARGET_HOST}" bash << 'EOF'
-set -euo pipefail
-if ! command -v ffmpeg >/dev/null 2>&1; then
-    echo "Instalando ffmpeg..."
-    sudo apt-get update -y && sudo apt-get install -y ffmpeg
-fi
-if ! command -v wf-recorder >/dev/null 2>&1 || ! command -v wlr-randr >/dev/null 2>&1; then
-    echo "Instalando wf-recorder y wlr-randr..."
-    sudo apt-get update -y && sudo apt-get install -y wf-recorder wlr-randr
-fi
-
-cd ~/drc-build/drc_stream
-echo "Compilando drc_stream..."
-g++ -O3 -std=c++17 -Wall -Wextra \
-    -I/usr/local/include \
-    drc_stream.cpp \
-    -L/usr/local/lib -ldrc -lx264 -lswscale -lavutil -lpthread -lm -ldl \
-    -o drc_stream
-
-sudo install -m 755 drc_stream /usr/local/bin/drc_stream
-test -x /usr/local/bin/drc_stream
-echo "drc_stream compilado e instalado con éxito en /usr/local/bin/drc_stream"
 EOF
 fi
 

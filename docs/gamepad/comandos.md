@@ -16,9 +16,9 @@ sin él la consola repite la orden **[consola]**.
 
 ## En `drc`
 
-Canal `/tmp/drc_ctl` de `drc_stream`, con lista blanca (`libdrc/include/drc/internal/pad-control.h`); las respuestas
+Canal `/tmp/drc_ctl` de `drcd`, con lista blanca (`libdrc/include/drc/internal/pad-control.h`); las respuestas
 van a `/tmp/drc_ctl.out`. Órdenes: `get <nombre>`, `set <nombre> <valor>`, `vibrate <ms>`, `cam …`, `uvc …`. Desde
-el menú: `drc_ctl.py`.
+el menú: `drc-app`.
 
 ## Tabla completa (59 comandos del firmware)
 

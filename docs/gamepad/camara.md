@@ -1,6 +1,6 @@
 # Cámara
 
-Funciona en `drc`: `set camera 1|0`, ajustes con `cam …` y `drchost/drc_cam_v4l2.py` para verla como cámara web.
+Funciona en `drc`: `set camera 1|0`, ajustes con `cam …` y `drc-app camara` para verla (con `--v4l2`, como cámara web).
 
 ## Qué emite [mando]
 

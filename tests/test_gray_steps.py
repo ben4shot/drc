@@ -1,4 +1,4 @@
-from drchost.gray_steps import DARK, LIGHT, make_frame
+from gray_steps import DARK, LIGHT, make_frame
 
 W, H = 854, 480
 

@@ -39,5 +39,5 @@ frame. `drc` lo manda antes.
   5 = silencio, 6–9 = volúmenes, 12–15 = muestreo; ver [consulta-uvc-uac.md](consulta-uvc-uac.md)).
 - `(4,0x0a)` / `(4,0x0b)`: fijar/leer el modo del micrófono (1 B). La lectura está comprobada en el mando
   (`get mic_mode`).
-- `drc`: `set mic 0|1`. El probador (`tools/gamepad_test.py`) lo graba.
+- `drc`: `set mic 0|1`. El probador (`drc-app probador`) lo graba.
 - El firmware tiene cancelación de eco y selección automática de micrófono **[firmware]**.

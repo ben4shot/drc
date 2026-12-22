@@ -33,7 +33,7 @@ pub struct ApConfig {
 
 pub(crate) const DIR_VINCULACION: &str = "/var/lib/drc";
 pub(crate) const RED_GUARDADA: &str = "generated_ap_normal.conf";
-/// Dónde deja `--vincular` (y `drc_ap.py --pair`) la red que aprendió el mando (el mismo orden que `restore_pairing` en Python).
+/// Dónde deja `--vincular` la red que aprendió el mando, por orden de búsqueda.
 const VINCULACION: [&str; 3] = [
     "/var/lib/drc/generated_ap_normal.conf",
     "/root/drc/config/generated_ap_normal.conf",
@@ -88,7 +88,7 @@ pub fn resolver_mac_ap(
     (MAC_DE_RESERVA.into(), None)
 }
 
-/// Sin una red guardada. La fija es la de las vinculaciones de `drc_ap.py`; `--vincular` ya no la usa.
+/// Sin una red guardada. La fija es la de las vinculaciones hechas antes del 2026-12-21; `--vincular` ya no la usa.
 fn psk_de_conf(m: &HashMap<String, String>) -> String {
     m.get("WIFI_WPA_PSK")
         .cloned()

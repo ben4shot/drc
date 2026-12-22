@@ -8,7 +8,7 @@ El panel es **resistivo** (no multitáctil): un solo punto, con presión.
   EEPROM del UIC y la consola la fija con `(5,0x1b)` `SetTpCalibConfig` (16 B, sin probar).
 - Presión: 12 bits. **Sube con la posición** (sobre todo en x, y de forma curva), y la fuerza solo desplaza el nivel.
 
-Medido el 2026-11-17 con `tools/pen_pressure.py`, después de restar la posición: toque suave ≈ −224, normal ≈ −32,
+Medido el 2026-11-17 con `archivo/pen_pressure.py`, después de restar la posición: toque suave ≈ −224, normal ≈ −32,
 fuerte ≈ −10. El panel **satura enseguida** con una punta dura, así que normal y fuerte casi no se distinguen: es un
 límite del hardware.
 

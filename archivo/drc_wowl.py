@@ -52,7 +52,7 @@ WOWL_CONF = "/var/lib/drc/wowl.conf"     # lo escribe la primera sesión tras vi
 
 def escribir_wowl_conf(ruta, clave, mac_consola, mac_mando=None):
     """Guarda la clave WoWL de la vinculación actual en un archivo de configuración legible (KEY=valor)."""
-    lineas = ["# Clave Wake-on-WLAN del GamePad vinculado (la lee drc_wowl.py / tools/reenvio_encendido.py --clave).",
+    lineas = ["# Clave Wake-on-WLAN del GamePad vinculado (la lee drc_wowl.py / archivo/reenvio_encendido.py --clave).",
               "# Cambia con cada vinculación: la reescribe la primera sesión de drc tras --pair.",
               f"WOWL_KEY={clave.hex()}", f"WOWL_MAC={mac_consola.hex(':')}"]
     if mac_mando:

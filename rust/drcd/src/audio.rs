@@ -65,7 +65,7 @@ impl AudioHandle {
                     let _ = set_realtime_fifo(rt_prio);
                 }
                 let mut file = unsafe { File::from_raw_fd(fd) };
-                // 336 muestras (168 frames estéreo = 3,5 ms a 48 kHz), alineado con drc_stream
+                // 336 muestras (168 frames estéreo = 3,5 ms a 48 kHz)
                 let mut raw_buf = [0u8; 336 * 2];
                 let mut samples = [0i16; 336];
                 while RUNNING.load(Ordering::Relaxed) {

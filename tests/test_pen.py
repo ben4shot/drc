@@ -1,20 +1,15 @@
 """Modo lápiz (DRC_TOUCH_MODE="pen"): el táctil del GamePad como tableta de Linux con presión.
 
-La presión del panel resistivo sube con la posición (tools/pen_pressure.py: crudo ≈ nivel + 0,44·x + 0,095·y, el
+La presión del panel resistivo sube con la posición (archivo/pen_pressure.py: crudo ≈ nivel + 0,44·x + 0,095·y, el
 nivel es la fuerza): se descuenta, se lleva a 0..1023 con un rango y una curva configurables y se suaviza. El
 dispositivo es una tableta estándar (BTN_TOOL_PEN + ABS_PRESSURE) que cualquier compositor con libinput reconoce;
 donde la sesión no admite tabletas (cage, wiiu-wm, Hyprland anidado) se queda en puntero y se avisa.
 """
-import os
 import subprocess
-import sys
-import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SRC_DIR = REPO / "src" / "drc_stream"
-sys.path.insert(0, str(REPO / "drchost"))
-import drc_ctl  # noqa: E402
 
 
 def _run_cpp(tmp_path: Path, body: str):
@@ -34,7 +29,7 @@ def test_presion_corregida_por_posicion_rango_curva_y_suavizado(tmp_path):
 #include "pen_pressure.h"
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); return 1; } } while (0)
 using drc_stream::PenConfig; using drc_stream::PenPressure;
-// Modelo medido (tools/pen_pressure.py, 2026-11-17): cuadrático en x; el lineal dejaba el centro ~150-280 alto.
+// Modelo medido (archivo/pen_pressure.py, 2026-11-17): cuadrático en x; el lineal dejaba el centro ~150-280 alto.
 static double pos(double x, double y) {
     return 0.7538 * x + 0.0071 * y - 8.68e-5 * x * x + 8.0e-6 * y * y + 2.51e-5 * x * y;
 }
@@ -100,58 +95,12 @@ def test_el_lapiz_es_una_tableta_estandar():
     assert '"Wii U GamePad Pen"' in pen
 
 
-def test_drc_stream_elige_lapiz_o_puntero():
-    src = (SRC_DIR / "drc_stream.cpp").read_text()
-    assert 'getenv("DRC_TOUCH_MODE")' in src and "UinputPen" in src and "ts_raw_x" in src
-
-
 def test_libdrc_entrega_la_posicion_en_crudo():
     """La corrección de la presión necesita x/y sin calibrar (0..4095)."""
     hdr = (REPO / "libdrc" / "include" / "drc" / "input.h").read_text()
     cpp = (REPO / "libdrc" / "src" / "input-receiver.cpp").read_text()
     assert "ts_raw_x" in hdr and "ts_raw_y" in hdr
     assert "data.ts_raw_x = ts_x" in cpp and "data.ts_raw_y = ts_y" in cpp
-
-
-def _dry(args, env_extra):
-    fd, conf = tempfile.mkstemp(suffix=".conf")
-    os.close(fd)
-    env = dict(os.environ, DRC_DRY_RUN="1", DRC_CONF_FILE=conf, **env_extra)
-    env.pop("DRC_IFACE", None)
-    r = subprocess.run(["bash", str(REPO / "drchost" / "start_drc.sh"), *args], capture_output=True, text=True,
-                       env=env, timeout=60)
-    return r.stdout, r.stderr
-
-
-def test_start_drc_lapiz_solo_donde_la_sesion_admite_tabletas():
-    out, err = _dry([], {"DRC_TOUCH_MODE": "pen", "DESKTOP_SESSION": "cage"})
-    assert "táctil pointer" in out and "cage" in err and "DRC_TOUCH_MODE" in err, (out, err)
-    out, err = _dry(["--mode", "extended"], {"DRC_TOUCH_MODE": "pen"})
-    assert "táctil pen" in out, (out, err)
-    out, _ = _dry([], {"DESKTOP_SESSION": "cage"})
-    assert "táctil pointer" in out
-
-
-def test_menu_y_requisitos_del_modo_lapiz():
-    f = drc_ctl.FIELDS_BY_KEY["DRC_TOUCH_MODE"]
-    assert f.kind == "choice" and set(f.choices) == {"pointer", "touch", "pen"} and f.default == "pointer"
-    for k in ("DRC_PEN_PRESSURE_MIN", "DRC_PEN_PRESSURE_MAX", "DRC_PEN_PRESSURE_CURVE"):
-        assert k in drc_ctl.FIELDS_BY_KEY
-    assert drc_ctl.FIELDS_BY_KEY["DRC_PEN_PRESSURE_MIN"].default == "-350"
-    assert drc_ctl.FIELDS_BY_KEY["DRC_PEN_PRESSURE_MAX"].default == "20"
-    assert drc_ctl.FIELDS_BY_KEY["DRC_PEN_PRESSURE_CURVE"].default == "2.0"
-    c = drc_ctl.touch_mode_check({"DRC_TOUCH_MODE": "pen", "DESKTOP_SESSION": "cage"}, "separate")
-    assert c.status == drc_ctl.WARN and "cage" in c.detail
-    assert drc_ctl.touch_mode_check({"DRC_TOUCH_MODE": "pen"}, "extended").status == drc_ctl.OK
-    assert drc_ctl.touch_mode_check({"DRC_TOUCH_MODE": "pen", "DESKTOP_SESSION": "labwc"}, "separate").status == drc_ctl.OK
-    assert drc_ctl.touch_mode_check({}, "separate").status == drc_ctl.OK
-
-
-def test_en_separate_el_lapiz_es_solo_de_la_sesion_del_mando():
-    out = subprocess.run(["bash", "-c", f'DESKTOP_UID=1000 DESKTOP_USER=pepe; source "{REPO}/drchost/host_pc.sh"; '
-                                        'pc_input_kiosk_rules pepe'], capture_output=True, text=True, check=True).stdout
-    pen = [l for l in out.splitlines() if '"Wii U GamePad Pen"' in l]
-    assert pen and 'TAG-="uaccess"' in pen[0] and 'DRC_PAD_ONLY}="1"' in pen[0]
 
 
 def test_extended_canvas_only_defaults_to_rpi_layout_without_explicit_canvas(tmp_path: Path):
@@ -182,14 +131,3 @@ int main() {{
     r = subprocess.run(["g++", "-std=c++17", str(src), "-o", str(exe)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert subprocess.run([str(exe)], capture_output=True, text=True).stdout.strip() == "OK"
-
-
-def test_start_drc_passes_gamepad_canvas_when_hyprland_maps_the_device():
-    """Con Hyprland en extended, hypr_map_touch asigna el táctil y el lápiz al monitor del mando: drc_stream debe
-    usar el lienzo del mando (854x480) y no el de la Pi."""
-    text = (REPO / "drchost" / "start_drc.sh").read_text()
-    i = text.index('DRC_STREAM_ARGS="--dest')
-    tail = text[i:i + 600]
-    assert '[ "${HYPR_EXTENDED}" = "1" ]' in tail and "--canvas-w 854 --canvas-h 480" in tail, tail
-    src = (SRC_DIR / "drc_stream.cpp").read_text()
-    assert "resolve_canvas(" in src

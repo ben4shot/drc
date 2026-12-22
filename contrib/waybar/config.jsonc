@@ -14,20 +14,20 @@
     "on-click": "sh -c 'echo home > \"$WIIU_WM_CTL\"'"
   },
   "custom/workspace": {
-    "exec": "drc-pad workspace", "return-type": "json", "interval": 10, "signal": 8,
+    "exec": "sed -n 's/^workspace=/▣ /p' \"${XDG_RUNTIME_DIR:-/tmp}/wiiu-wm.state\"", "interval": 10, "signal": 8,
     "on-click": "sh -c 'echo workspace_next > \"$WIIU_WM_CTL\"'"
   },
   "clock": { "format": "{:%H:%M}", "tooltip-format": "{:%A %d de %B}" },
 
-  // Un solo botón (⚙) a la derecha; al tocarlo se abre un panel GTK (drc_menu.py) con los ajustes y su estado
-  "custom/gp": { "format": "⚙", "tooltip": false, "on-click": "drc-pad menu" },
+  // Un solo botón (⚙) a la derecha; al tocarlo se abre el menú de drc-app con los ajustes y su estado
+  "custom/gp": { "format": "⚙", "tooltip": false, "on-click": "drc-app menu --en-mando" },
 
-  "custom/vol-down": { "format": "−", "tooltip": false, "on-click": "drc-pad volume down" },
+  "custom/vol-down": { "format": "−", "tooltip": false, "on-click": "drcd --mando volumen bajar" },
   "custom/volume": {
-    "exec": "drc-pad volume", "return-type": "json", "interval": 5, "signal": 9,
-    "on-click": "drc-pad volume mute"
+    "exec": "drcd --mando volumen", "return-type": "json", "interval": 5, "signal": 9,
+    "on-click": "drcd --mando volumen silencio"
   },
-  "custom/vol-up": { "format": "+", "tooltip": false, "on-click": "drc-pad volume up" },
+  "custom/vol-up": { "format": "+", "tooltip": false, "on-click": "drcd --mando volumen subir" },
 
-  "custom/battery": { "exec": "drc-pad battery", "return-type": "json", "interval": 15, "signal": 9 }
+  "custom/battery": { "exec": "drcd --mando bateria", "return-type": "json", "interval": 15, "signal": 9 }
 }

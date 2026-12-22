@@ -11,8 +11,7 @@ El mando se vincula por **WPS con PIN**. El usuario introduce en el mando 4 sím
 | 2 | ♦ |
 | 3 | ♣ |
 
-A partir de los 4 dígitos `d0 d1 d2 d3` y de la MAC base del punto de acceso **[mando]** (`drchost/drc_ap.py`,
-`derive_pairing_mac_and_ssid`, y `rust/drcd/src/vincular.rs`, que es `drcd --vincular`, confirmado en el mando el 2026-12-21):
+A partir de los 4 dígitos `d0 d1 d2 d3` y de la MAC base del punto de acceso **[mando]** (`rust/drcd/src/vincular.rs`, que es `drcd --vincular`, confirmado en el mando el 2026-12-21):
 
 - **PIN WPS** = `d0 d1 d2 d3` seguido de `5678` (♥♣♠♦ → `13025678`).
 - **MAC del AP de vinculación**: la MAC base con el último byte = `d0<<6 | d1<<4 | d2<<2 | d3`.

@@ -5,7 +5,7 @@ solo reenviar una captura). También prueba la clave contra una captura de encen
 
 Necesita una sesión de `drc` abierta (drc_stream con el mando conectado, FIFO /tmp/drc_ctl). No necesita root.
 
-  python3 tools/leer_clave_wowl.py [--salida ~/drc_capturas/wowl_blob.bin] [--pcap ~/drc_capturas/encendido-*.pcap]
+  python3 archivo/leer_clave_wowl.py [--salida ~/drc_capturas/wowl_blob.bin] [--pcap ~/drc_capturas/encendido-*.pcap]
 """
 import argparse
 import glob
@@ -127,7 +127,7 @@ def main(argv=None):
                         print(f"    {cuerpo.hex() if cuerpo else '(no)'}")
                         break
     print("\n[*] Listo. Para que drc ENCIENDA el mando generando la trama:")
-    print(f"    sudo python3 drchost/drc_wowl.py --blob {a.salida} --mando <MAC_DEL_MANDO> --iface <iface_monitor>")
+    print(f"    sudo python3 archivo/drc_wowl.py --blob {a.salida} --mando <MAC_DEL_MANDO> --iface <iface_monitor>")
     return 0
 
 

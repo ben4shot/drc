@@ -37,7 +37,7 @@ fn button_mask(name: &str) -> Option<u32> {
     }
 }
 
-/// Parsea una regla "HOME+X=orden" (compatible con drc_padbinds.py).
+/// Parsea una regla "HOME+X=orden".
 /// La última tecla dispara; las anteriores deben estar mantenidas.
 pub fn parse_bind(spec: &str) -> Result<PadBind, String> {
     let (combo, cmd) = spec

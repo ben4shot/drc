@@ -2,16 +2,16 @@
 # DRC (Wii U GamePad Server) - Archivo Maestro de Configuración
 # ==============================================================================
 # Cópialo a config/drc.conf (o a /etc/drc/drc.conf, que tiene preferencia si existe; DRC_CONF_FILE o
-# `start_drc.sh --conf <fichero>` eligen otro). Orden de lo que manda, de menos a más:
-#   perfil de plataforma (DRC_PLATFORM) < este fichero < variables de entorno DRC_* < opciones de start_drc.sh
-# Los valores con ${...} o $(...) solo los entiende el shell: no los uses (Python lee el texto tal cual).
+# `drcd --conf <fichero>` eligen otro). Orden de lo que manda, de menos a más:
+#   perfil de plataforma (DRC_PLATFORM) < este fichero < variables de entorno DRC_* < opciones de drcd
+# Los valores con ${...} o $(...) no se expanden: el texto se lee tal cual.
 
 # ------------------------------------------------------------------------------
 # 1. Configuración Wi-Fi y Enlace de Red
 # ------------------------------------------------------------------------------
 # Nombre de la interfaz de red inalámbrica de 5 GHz dedicada al GamePad.
-# Ejemplos: "wlan1", "wlan0", "wlp3s0u1" (mira `iw dev`). Es la que usan todos: la transmisión, la cámara, el
-# despertador (drc_wake), el probador... «Elegir interfaz» del menú (o `drc_ctl.py iface <nombre>`) la cambia aquí.
+# Ejemplos: "wlan1", "wlan0", "wlp3s0u1" (mira `drcd --interfaces`). También se elige en el panel (`drc-app`),
+# que la cambia aquí.
 WIFI_IFACE="wlan0"
 
 # Perfil de hardware (config/platforms/<nombre>.conf): los tiempos y tamaños afinados para tu adaptador
@@ -21,23 +21,19 @@ WIFI_IFACE="wlan0"
 #   | "generic" | "usb-rtw89" (TP-Link Archer TX20U Plus, rtw89 parcheado) | "rpi4-internal" (Wi-Fi de la Raspberry Pi 4)
 DRC_PLATFORM="auto"
 
-# Región del GamePad y de la consola: "jpn", "usa" o "eur"
-WIIU_REGION="jpn"
-
-# Dominio regulatorio para la tarjeta (US permite el canal 36 sin DFS; vacío = según WIIU_REGION)
+# Dominio regulatorio para la tarjeta (US permite el canal 36 sin DFS)
 WIFI_REGDOM="US"
 
 # MAC base del emparejamiento (de ella sale el SSID; el último byte lo fijan los símbolos). Vacío = la MAC de fábrica
-# de WIFI_IFACE; si no se puede leer, una al azar con el OUI de WIFI_BASE_OUI guardada en /var/lib/drc/base_mac.
+# de WIFI_IFACE.
 # No pongas la MAC de otro equipo (p. ej. la de la Pi en el PC): el adaptador no confirma las tramas del mando.
 #WIFI_BASE_MAC=""
-#WIFI_BASE_OUI="d8:3a:dd"
 
-# Canal Wi-Fi de 5 GHz (canales estándar soportados por GamePad: 36, 40, 44, 48). También lo usa drc_wake.
+# Canal Wi-Fi de 5 GHz (canales estándar soportados por GamePad: 36, 40, 44, 48).
 # (hostapd usa siempre el driver nl80211 y los datos de Nintendo que pide el mando: no hay nada que configurar.)
 # «auto»: al arrancar, antes de que el mando se conecte, drc-canal (rust/drc-canal) escanea los 5 GHz y elige entre
 # DRC_CHANNELS el canal con menos redes vecinas (cuenta sus canales de 40/80/160 MHz), menos ocupación y menos
-# penalización externa. El resultado queda en start_ap.log.
+# penalización externa.
 WIFI_CHANNEL=36
 # Candidatos para «auto», en orden de preferencia a igualdad (por defecto los no DFS: 36 40 44 48 149 153 157 161).
 #DRC_CHANNELS="36 40 44 48 149 153 157 161"
@@ -60,31 +56,6 @@ WIFI_CHANNEL=36
 WIFI_CONCURRENT="auto"
 # Nombre de la interfaz virtual AP creada en modo concurrente (se borra al cerrar DRC).
 WIFI_AP_IFACE="drcap0"
-
-# Herramienta de gestión Wi-Fi preferida:
-#   "auto"   -> prueba con nmcli e iw automáticamente según estén instalados
-#   "nmcli"  -> usa NetworkManager (nmcli) para desvincular y preparar la tarjeta
-#   "iw"     -> usa iw para fijar región y desactivar ahorro de energía
-#   "none"   -> no realiza ninguna gestión previa (el SO ya lo tiene listo)
-#   "custom" -> usa exclusivamente los comandos personalizados de abajo
-WIFI_MGMT_TOOL="auto"
-
-# Comandos y hooks de optimización Wi-Fi (opcionales; si están vacíos, no interfieren con el SO)
-# Se admite {iface} para sustituir por la interfaz activa.
-#   Para aislar la tarjeta del gestor de red:
-#     WIFI_UNMANAGE_CMD="nmcli device set {iface} managed no"
-#   Para fijar la región regulatoria (canales 5 GHz sin restricciones):
-#     WIFI_REGDOM_CMD="iw reg set US"
-#   Para desactivar el ahorro de energía en la tarjeta:
-#     WIFI_POWERSAVE_CMD="iw dev {iface} set power_save off"
-WIFI_UNMANAGE_CMD=""
-WIFI_REGDOM_CMD=""
-WIFI_POWERSAVE_CMD=""
-
-# Orden de shell que reinicia la tarjeta Wi-Fi al empezar CADA sesión, en vez del reinicio automático (que solo
-# actúa con wlan0 de la Pi, si desaparece o hay errores en dmesg). Vacío = el automático. Ojo con los nombres de
-# módulo: el rtw89 parcheado de morrownr es rtw89_8852au_git; «rtw89_8852au» es el del kernel, sin TSF.
-WIFI_RESET_HOOK=""
 
 # ------------------------------------------------------------------------------
 # 2. Valores del adaptador (los pone el perfil DRC_PLATFORM; descomenta solo para cambiarlos)
@@ -127,17 +98,9 @@ DESKTOP_CONFIG=""
 # Por defecto "steam -gamepadui" (Steam en modo Big Picture). Si está vacío, solo el escritorio.
 GAMEPAD_AUTOSTART="steam -gamepadui"
 
-# Resolución del panel LCD del GamePad (fija por hardware)
-DISPLAY_WIDTH=854
-DISPLAY_HEIGHT=480
-DISPLAY_FPS=60
-
 # ------------------------------------------------------------------------------
 # 4. Codificación de Vídeo H.264
 # ------------------------------------------------------------------------------
-# Captura de pantalla (variable de entorno DRC_CAPTURE al lanzar start_drc.sh): «wm» (por defecto) = wiiu-wm
-# entrega su imagen directamente; «recorder» = wf-recorder (wlr-screencopy), que es lo que se usa con cage.
-
 # Bitrate de vídeo. Dos modos, nunca a la vez:
 #   «max»  = calidad variable (DRC_CRF, más abajo) y VIDEO_BITRATE_KBPS como tope. Con la pantalla quieta gasta poco.
 #   «fija» = VIDEO_BITRATE_KBPS constante, la imagen cambie o no; DRC_CRF no se usa.
@@ -158,15 +121,14 @@ DRC_TS_GRID=1
 DRC_ASTRM_TS_MATCH=1
 
 
-# Táctil del GamePad: "pointer" = ratón (cursor y clic en cualquier app; en Hyprland con touch2pointer, atado al
+# Táctil del GamePad: "pointer" = ratón (cursor y clic en cualquier app; en Hyprland, atado al
 # monitor del mando); "touch" = toques nativos (gestos en apps Wayland; no mueven el cursor); "pen" = lápiz con presión, una tableta estándar de Linux que
 # reciben Krita, GIMP, Xournal++... Solo si quien lo lee admite tabletas: el escritorio del equipo en extended/mirror
 # o, en separate, una sesión con libinput (labwc, sway). Con cage, wiiu-wm o Hyprland anidado se queda en "pointer"
 # y se avisa al empezar. En Hyprland el lápiz se asigna solo al monitor del mando; en otros escritorios, en sus
 # ajustes de tableta (dispositivo «Wii U GamePad Pen»).
 DRC_TOUCH_MODE="pointer"
-# Presión del lápiz (panel resistivo: el valor depende de la posición; medido con tools/pen_pressure.py, que propone
-# estos valores para tu mando): corrección por posición, rango del toque suave al fuerte, curva y suavizado.
+# Presión del lápiz (panel resistivo: el valor depende de la posición; medido con archivo/pen_pressure.py): corrección por posición, rango del toque suave al fuerte, curva y suavizado.
 #DRC_PEN_PRESSURE_KX=0.7538
 #DRC_PEN_PRESSURE_KY=0.0071
 #DRC_PEN_PRESSURE_KXX=-8.68e-5
@@ -179,12 +141,11 @@ DRC_TOUCH_MODE="pointer"
 
 # Resto de los drop-ins de la Pi (zz-idle-filler.conf, zz-sesion2.conf, zzz-optim.conf), la configuración con la
 # que el mando iba bien: relleno también sin imagen nueva, 3 hilos de x264, no pedir otro IDR mientras uno va en
-# camino (6 ticks), vaciado del codificador y búfer de audio de 9600.
+# camino (6 ticks) y vaciado del codificador.
 DRC_IDLE_FILLER=1
 DRC_ENC_THREADS=3
 DRC_IDR_RESYNC_IGNORE_TICKS=6
 DRC_ENC_FLUSH=1
-DRC_AUDIO_BUFFER_SIZE=9600
 
 # ------------------------------------------------------------------------------
 # 5. Audio (Bidireccional)
@@ -194,23 +155,17 @@ DRC_AUDIO_BUFFER_SIZE=9600
 #   "aux"     -> salida por el conector jack de la propia máquina
 AUDIO_OUTPUT="gamepad"
 
-# Backend de audio:
-#   "auto"     -> PipeWire si hay una sesión de usuario con PipeWire; si no, ALSA
-#   "pipewire" -> crea un sumidero virtual «GamePad» en PipeWire
-#   "alsa"     -> usa snd-aloop (hw:Loopback,1), como en la Raspberry Pi
-AUDIO_BACKEND="auto"
-
 # ------------------------------------------------------------------------------
 # 6. Red y atajos
 # ------------------------------------------------------------------------------
 # (Botones, táctil, cámara y NFC no se configuran aquí: los botones y el táctil siempre están; la cámara y el NFC
-# se abren a demanda desde sus apps o con drchost/drc_cam_v4l2.py / drc-cam.service.)
+# se abren a demanda con drc-app.)
 
 # Cortafuegos: "auto" acepta el tráfico del GamePad por la interfaz del AP mientras dura la sesión si la
 # cadena INPUT filtra (ufw, firewalld...); "1" siempre; "0" nunca (ya lo gestionas tú).
 FIREWALL_OPEN="auto"
 
-# Codificador (x264 con los parches DRC). start_drc.sh exporta a drc_stream todos los DRC_* de este fichero;
+# Codificador (x264 con los parches DRC). drcd pasa a libdrc todos los DRC_* de este fichero;
 # una variable de entorno con el mismo nombre (p. ej. un drop-in de systemd) tiene preferencia.
 # Sin estas líneas libdrc usa QP fijo 32 con intra refresh: imagen muy pobre. Estos son los valores afinados
 # en la Pi con el GamePad (calidad variable con tope de bitrate, sin intra refresh, P-skip permitido).
@@ -236,7 +191,7 @@ DRC_ASYNC_ENCODE=1
 GAMEPAD_BINDS="HOME+X=close"
 
 # Red que recuerda el GamePad, si se vinculó con otro equipo: copia aquí su generated_ap_normal.conf (SSID y clave) y
-# drcd la usa sin repetir --pair. Ruta relativa a este fichero. Los dos equipos no pueden tener el AP a la vez.
+# drcd la usa sin volver a vincular. Ruta relativa a este fichero. Los dos equipos no pueden tener el AP a la vez.
 #WIFI_VINCULACION="generated_ap_normal.conf"
 
 # Modo mirror: por defecto el sonido del PC pasa solo al GamePad; "ambos" lo deja sonar también en el PC.

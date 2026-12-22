@@ -506,7 +506,6 @@ fn main() {
     };
 
     // --elegir-canal: escanea los 5 GHz, imprime el canal elegido para el AP (o el fijo de WIFI_CHANNEL) y sale.
-    // Lo usa start_drc.sh antes de levantar el AP con WIFI_CHANNEL=auto.
     if cfg.elegir_canal {
         let c = canal::resolver_canal(&cfg.ap_cfg.conf, &cfg.ap_cfg.iface, &cfg.ap_cfg.base_mac);
         println!("{c}");

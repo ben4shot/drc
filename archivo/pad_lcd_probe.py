@@ -6,7 +6,7 @@ enciende; por eso `set lcd_on 1` manda ya 0xff y la variante 1 es `raw 5 8 ff`. 
 Con la transmisión en marcha, prueba variantes una a una, apaga la pantalla
 antes de cada una y espera `--pausa` segundos para que mires el mando: anota el número de la variante que la enciende.
 
-    python3 tools/pad_lcd_probe.py [--pausa 6] [--solo 3,5]
+    python3 archivo/pad_lcd_probe.py [--pausa 6] [--solo 3,5]
 
 Además imprime la respuesta del mando a `get audio_mute` y `get state` antes y después de cada variante (el firmware
 guarda ahí el estado del silencio: -1 = encendido, 0 = apagado). No necesita root: escribe en /tmp/drc_ctl.

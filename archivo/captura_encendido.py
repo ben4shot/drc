@@ -12,9 +12,9 @@
 3. Pulsa Enter para poner una marca en el registro (p. ej. justo al pulsar un botón). Ctrl+C para terminar.
 
 Uso (con la sesión de drc parada):
-  sudo python3 tools/captura_encendido.py [--canal 36] [--consola MAC] [--mando MAC] [--iface wlp6s0f3u3]
+  sudo python3 archivo/captura_encendido.py [--canal 36] [--consola MAC] [--mando MAC] [--iface wlp6s0f3u3]
 Sin root, para releer una captura:
-  python3 tools/captura_encendido.py --analizar ~/drc_capturas/encendido-AAAAMMDD-HHMMSS.pcap --consola MAC --mando MAC
+  python3 archivo/captura_encendido.py --analizar ~/drc_capturas/encendido-AAAAMMDD-HHMMSS.pcap --consola MAC --mando MAC
 """
 import argparse
 import os
@@ -428,7 +428,7 @@ def main(argv=None):
     if a.analizar:
         return analizar(a)
     if os.geteuid() != 0:
-        sys.exit("Hace falta root: sudo python3 tools/captura_encendido.py")
+        sys.exit("Hace falta root: sudo python3 archivo/captura_encendido.py")
     return capturar(a)
 
 

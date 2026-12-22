@@ -5,7 +5,7 @@ probador o `drc_wowl`), intenta descifrar el aviso: así se sabe qué clave y cu
 desde el equipo es la misma en sentido contrario.
 
 Con la sesión de drc PARADA (la interfaz pasa a modo monitor y se devuelve a managed al terminar):
-  sudo python3 tools/wowl_captura.py [--segundos 30] [--canal 40] [--blob ~/drc_capturas/wowl_blob.bin]
+  sudo python3 archivo/wowl_captura.py [--segundos 30] [--canal 40] [--blob ~/drc_capturas/wowl_blob.bin]
 Durante la captura, enciende el mando con POWER (y si arranca, apágalo y vuelve a encenderlo).
 """
 import argparse
@@ -100,7 +100,7 @@ def main(argv=None):
     ap.add_argument("--pcap", default=os.path.join(home, "drc_capturas", "wowl_mando.pcap"))
     a = ap.parse_args(argv)
     if os.geteuid() != 0:
-        sys.exit("Hace falta root: sudo python3 tools/wowl_captura.py")
+        sys.exit("Hace falta root: sudo python3 archivo/wowl_captura.py")
     if sesion_abierta():
         sys.exit("La sesión de drc está abierta (hostapd): párala antes, la interfaz tiene que pasar a monitor.")
     mando = _mac_mando()

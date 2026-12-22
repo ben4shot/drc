@@ -1,4 +1,4 @@
-//! `drcd --vincular [símbolos]`: empareja el GamePad por WPS con PIN (antes `drc_ap.py --pair`).
+//! `drcd --vincular [símbolos]`: empareja el GamePad por WPS con PIN.
 //! El protocolo está en docs/gamepad/red-y-vinculacion.md.
 
 use std::collections::HashMap;

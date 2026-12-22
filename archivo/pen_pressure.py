@@ -5,7 +5,7 @@ Se ejecuta con root mientras `drc_stream` transmite: lee los paquetes de entrada
 la interfaz del GamePad. Va pidiendo fases (lápiz suave, lápiz fuerte, dedo...), muestra la presión en directo y al
 final resume cada fase (mínimo, mediana, máximo). Guarda todas las muestras en un CSV.
 
-Uso:  sudo python3 tools/pen_pressure.py [--iface IF] [--segundos 6] [--csv ~/drc_capturas/presion.csv]
+Uso:  sudo python3 archivo/pen_pressure.py [--iface IF] [--segundos 6] [--csv ~/drc_capturas/presion.csv]
 """
 import argparse
 import csv

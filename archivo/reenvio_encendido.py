@@ -13,8 +13,8 @@ emite una trama de prueba con una MAC de origen aleatoria y escucha con el mismo
 Si no se oye, para: desde aquí no serviría con este adaptador.
 
 Uso (con la sesión de drc parada y la CONSOLA APAGADA para la prueba real):
-  sudo python3 tools/reenvio_encendido.py --pcap ~/drc_capturas/encendido-YYYYMMDD-HHMMSS.pcap
-  sudo python3 tools/reenvio_encendido.py --trama 8842...  --canal 48           # trama en hex, sin la captura
+  sudo python3 archivo/reenvio_encendido.py --pcap ~/drc_capturas/encendido-YYYYMMDD-HHMMSS.pcap
+  sudo python3 archivo/reenvio_encendido.py --trama 8842...  --canal 48           # trama en hex, sin la captura
 Opcciones: --canal (si no se saca del pcap no se sabe; por defecto 48), --segundos, --solo-test (solo el paso 1).
 """
 import argparse
@@ -48,7 +48,7 @@ def trama_con_clave(ruta, mando_txt, pn=1):
     """Trama de encendido GENERADA con la clave WoWL de la vinculación actual (wowl.conf o blob de `raw 5 06`)."""
     r = leer_wowl(ruta)
     if r is None:
-        sys.exit(f"no hay clave WoWL válida en {ruta} (abre una sesión tras vincular o usa tools/leer_clave_wowl.py).")
+        sys.exit(f"no hay clave WoWL válida en {ruta} (abre una sesión tras vincular o usa archivo/leer_clave_wowl.py).")
     clave, consola = r
     if not mando_txt:
         try:
@@ -300,7 +300,7 @@ def main(argv=None):
     if not a.pcap and not a.trama and not a.clave and not a.solo_test:
         a.pcap = os.path.join(usuario()[0], "drc_capturas", "encendido-*.pcap")
     if os.geteuid() != 0:
-        sys.exit("Hace falta root: sudo python3 tools/reenvio_encendido.py")
+        sys.exit("Hace falta root: sudo python3 archivo/reenvio_encendido.py")
     return reenviar(a)
 
 
