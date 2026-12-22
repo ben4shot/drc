@@ -71,16 +71,11 @@ void CmdClient::Stop() {
 
 void CmdClient::AsyncQuery(CmdQueryType qtype, const byte* payload,
                            size_t size, CmdState::ReplyCallback cb) {
-  u16 seqid;
-  CmdState* cmd_st;
+  std::lock_guard<std::recursive_mutex> lk(state_mutex_);
 
-  {
-    std::lock_guard<std::mutex> lk(state_mutex_);
-
-    seqid = seqid_++;
-    assert(cmd_in_flight_.find(seqid) == cmd_in_flight_.end());
-    cmd_st = &cmd_in_flight_[seqid];
-  }
+  u16 seqid = seqid_++;
+  assert(cmd_in_flight_.find(seqid) == cmd_in_flight_.end());
+  CmdState* cmd_st = &cmd_in_flight_[seqid];
 
   cmd_st->state = CmdPacketType::kQuery;
   cmd_st->query_type = qtype;
@@ -118,7 +113,7 @@ bool CmdClient::Query(CmdQueryType qtype, const byte* payload,
 }
 
 CmdState* CmdClient::FindState(u16 seqid) {
-  std::lock_guard<std::mutex> lk(state_mutex_);
+  std::lock_guard<std::recursive_mutex> lk(state_mutex_);
   auto it = cmd_in_flight_.find(seqid);
   if (it == cmd_in_flight_.end()) {
     return NULL;
@@ -127,7 +122,7 @@ CmdState* CmdClient::FindState(u16 seqid) {
 }
 
 void CmdClient::RemoveState(u16 seqid) {
-  std::lock_guard<std::mutex> lk(state_mutex_);
+  std::lock_guard<std::recursive_mutex> lk(state_mutex_);
   cmd_in_flight_.erase(seqid);
 }
 
@@ -141,6 +136,7 @@ void CmdClient::PacketReceived(const std::vector<byte>& msg) {
   }
 
   u16 seqid = pkt.SeqId();
+  std::unique_lock<std::recursive_mutex> lk(state_mutex_);
   CmdState* st = FindState(seqid);
   if (st == NULL) {
     return;
@@ -158,11 +154,13 @@ void CmdClient::PacketReceived(const std::vector<byte>& msg) {
   if (pkt.PacketType() == CmdPacketType::kQueryAck) {
     st->state = CmdPacketType::kReply;
   } else if (pkt.PacketType() == CmdPacketType::kReply) {
-    if (st->reply_callback != nullptr) {
-      std::vector<byte> repl(pkt.Payload(), pkt.Payload() + pkt.PayloadSize());
-      st->reply_callback(true, repl);
-    }
+    CmdState::ReplyCallback cb = st->reply_callback;
     RemoveState(seqid);
+    lk.unlock();
+    if (cb != nullptr) {
+      std::vector<byte> repl(pkt.Payload(), pkt.Payload() + pkt.PayloadSize());
+      cb(true, repl);
+    }
   }
 }
 
@@ -191,16 +189,21 @@ void CmdClient::SendReplyAck(u16 seqid, CmdQueryType qtype) {
 }
 
 bool CmdClient::RetryOperation(u16 seqid) {
+  std::unique_lock<std::recursive_mutex> lk(state_mutex_);
   CmdState* state = FindState(seqid);
-  assert(state != NULL);
+  if (state == NULL) {
+    return false;  // La respuesta llegó mientras vencía el plazo
+  }
 
   state->retries_count++;
   if (state->retries_count >= kMaxRetries) {
-    if (state->reply_callback != nullptr) {
-      std::vector<byte> dummy;
-      state->reply_callback(false, dummy);
-    }
+    CmdState::ReplyCallback cb = state->reply_callback;
     RemoveState(seqid);
+    lk.unlock();
+    if (cb != nullptr) {
+      std::vector<byte> dummy;
+      cb(false, dummy);
+    }
   } else {
     SendQuery(seqid, state);
   }

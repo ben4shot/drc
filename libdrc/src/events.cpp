@@ -111,6 +111,7 @@ void EventMachine::StartEM() {
 }
 
 void EventMachine::CancelEvent(Event* evt) {
+  std::lock_guard<std::mutex> lk(events_mutex_);
   auto it = events_.find(evt->fd);
   assert(it != events_.end());
   events_.erase(it);
@@ -127,15 +128,21 @@ void EventMachine::ProcessEvents() {
     assert(nfds != -1);
 
     for (int i = 0; i < nfds; ++i) {
-      auto it = events_.find(triggered[i].data.fd);
-      if (it == events_.end()) {
-        // This can happen when the stop event is triggered at the same time as
-        // another event. The stop event handler will clear all registered
-        // events, but ProcessEvents() is not aware of that.
-        continue;
+      std::shared_ptr<Event> held;
+      {
+        std::lock_guard<std::mutex> lk(events_mutex_);
+        auto it = events_.find(triggered[i].data.fd);
+        if (it == events_.end()) {
+          // This can happen when the stop event is triggered at the same time as
+          // another event. The stop event handler will clear all registered
+          // events, but ProcessEvents() is not aware of that. Also when another
+          // thread cancels the event.
+          continue;
+        }
+        held = it->second;
       }
 
-      Event* evt = it->second.get();
+      Event* evt = held.get();
       if (evt->read_size) {
         std::vector<byte> buffer(evt->read_size);
         if (read(evt->fd, buffer.data(), evt->read_size) != evt->read_size) {
@@ -150,13 +157,18 @@ void EventMachine::ProcessEvents() {
 
       bool keep = evt->callback(evt);
       if (!keep) {
-        events_.erase(it);
+        std::lock_guard<std::mutex> lk(events_mutex_);
+        auto it = events_.find(evt->fd);
+        if (it != events_.end() && it->second == held) {
+          events_.erase(it);
+        }
       }
     }
   }
 }
 
 void EventMachine::ClearUserEvents() {
+  std::lock_guard<std::mutex> lk(events_mutex_);
   auto it = events_.begin();
   while (it != events_.end()) {
     if (it->second.get() == stop_evt_) {
@@ -175,6 +187,7 @@ Event* EventMachine::NewEvent(int fd, int read_size, Event::CallbackType cb) {
   evt->read_size = read_size;
   evt->callback = cb;
 
+  std::lock_guard<std::mutex> lk(events_mutex_);
   struct epoll_event epoll_evt;
   memset(&epoll_evt, 0, sizeof (epoll_evt));
   epoll_evt.events = EPOLLIN;

@@ -771,7 +771,10 @@ fn main() {
     let solo_mando = cfg.solo_mando;
     let lleva_mando = cfg.solo_mando || cfg.escritorio; // drcd levanta la red, enciende el mando y lo apaga
     let pantalla = cfg.pantalla;
-    let mac_mando = ap_guard.as_ref().and_then(|ap| ap.mac_mando());
+    // Al entrar suele asociarse, soltarse y volver: si justo ahora no está, vale la de la vinculación
+    let mac_mando = ap_guard
+        .as_ref()
+        .and_then(|ap| ap.mac_mando().or_else(|| wowl::pareja(&cfg.ap_cfg.base_mac).map(|p| wowl::mac_txt(&p.1))));
     // ms desde `reloj` del último informe del mando; 0 = ninguno todavía
     let ultimo_informe = Arc::new(AtomicU64::new(0));
     let informe = Arc::clone(&ultimo_informe);
@@ -880,6 +883,7 @@ fn main() {
                             // Si se apaga él, su radio deja de escuchar y ya no se le puede encender desde aquí
                             eprintln!("[drcd/wowl] ({}) POWER pulsado: se duerme el GamePad", sys::t());
                             dormido.store(true, Ordering::SeqCst);
+                            // Donde esté: no da tiempo a llevarlo a DRC_CANAL_DORMIR
                             let s = Arc::clone(&inp_streamer);
                             thread::spawn(move || wowl::dormir(&s, canal, || false));
                         }
@@ -1134,7 +1138,10 @@ fn main() {
             Some(ap) if sin_informes.is_some() || ap.mac_mando().is_some() => {
                 let clave = clave_guardada.load(Ordering::SeqCst)
                     || ap.mac_mando().is_some_and(|m| wowl::guardar_clave(&streamer, &m, 1));
-                wowl::dormir(&streamer, ap.canal, || ap.mac_mando().is_some());
+                let canal = ap.mac_mando().map_or(ap.canal, |m| {
+                    wowl::mudar_para_dormir(ap.iface(), &cfg.ap_cfg.conf, ap.canal, &m, || streamer.poll_input().valid != 0)
+                });
+                wowl::dormir(&streamer, canal, || ap.mac_mando().is_some());
                 if clave {
                     eprintln!("[drcd/wowl] GamePad apagado: se encenderá solo en la próxima sesión");
                 } else {

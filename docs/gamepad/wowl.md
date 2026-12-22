@@ -25,6 +25,17 @@ si existe esa marca, emite la trama en modo monitor hasta que el mando la confir
 dedicado (sin Wi-Fi simultáneo en el mismo adaptador). Ciclo completo confirmado en el mando el 2026-12-21.
 Con rtw89 cada subida de la interfaz cuesta 2,6 s: por eso `drcd` la deja bajada y la sube hostapd.
 
+Dormido solo escucha en el canal de su **última sesión**, que pudo ser con otro equipo (el PC y el POCO comparten la red):
+si no contesta en el anotado, `drcd` lo llama en los demás (`DRC_CHANNELS`) **[mando]** (2026-12-22, desde el POCO F3).
+Escucha en el canal donde se **asoció**: si después sigue un cambio anunciado en las balizas (CSA, `CHAN_SWITCH` de
+hostapd), el mando no se desconecta, pero dormido sigue escuchando en el de antes **[mando]** (2026-12-22). Por eso
+`DRC_CANAL_DORMIR` lo muda, lo desasocia para que vuelva a entrar ahí (~1 s) y entonces lo duerme; cerrar tarda ~3,5 s. Con
+rtw89 el CSA va bien; ath11k (QCA6390) no lo termina solo, porque el firmware no manda el evento de cuenta: hace falta que
+el driver lo acabe por plazo. Con POWER no da tiempo y se duerme donde esté.
+El orden se cambia con `DRC_CANALES_ENCENDER`. En modo monitor cada cambio de canal cuesta ~2,5 s (rtw89) y no se aplica si
+el adaptador ya cree estar en él: entonces hay que pasar antes por otro, y sin configurar se aprovecha para llamar ahí.
+El recuento de tramas confirmadas de ath11k no sirve para saber si lo ha oído: da 22 de 30 también en un canal equivocado.
+
 El «MIC no estándar» del aviso del mando que se cita más abajo era un error de muestra: las 3 primeras copias de cada
 ráfaga salen en HT (MCS 0) y llevan un MIC que no cuadra; las demás (1902 de 1908, a 6 Mb/s) son CCMP estándar. Se
 probaba siempre con la primera. No hace falta volcar la ROM del chip.

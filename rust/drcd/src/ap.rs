@@ -477,7 +477,7 @@ impl ApGuard {
             // Solo en modo dedicado: con el Wi-Fi compartido, pasar a monitor cortaría la conexión del equipo
             if let Some(l) = llamada {
                 eprintln!("[drcd/wowl] ({}) Encendiendo el GamePad...", sys::t());
-                match wowl::despertar(&cfg.iface, l, corriendo) {
+                match wowl::despertar(&cfg.iface, l, &cfg.conf, corriendo) {
                     Ok(true) => eprintln!("[drcd/wowl] ({}) El GamePad ha contestado: se está encendiendo", sys::t()),
                     Ok(false) => eprintln!("[drcd/wowl] ({}) El GamePad no contesta: enciéndelo con su botón POWER", sys::t()),
                     Err(e) => eprintln!("[drcd/wowl] No se pudo emitir ({e}): enciéndelo con su botón POWER"),
@@ -630,20 +630,31 @@ impl ApGuard {
         } else {
             self.canal
         };
-        for ronda in 1..=4 {
+        // Al final, otra vez en el anotado y ya sin moverse, por si no llega a encontrar la red en el elegido
+        let rondas = wowl::orden_de_llamada(&self.cfg.conf, l.canal())
+            .into_iter()
+            .map(|c| if c == l.canal() { (c, elegido, 8) } else { (c, c, 5) })
+            .chain([(l.canal(), l.canal(), 15)]);
+        for (canal, destino, segundos) in rondas {
             if !running.load(Ordering::Relaxed) {
                 break;
             }
-            // Tras dos intentos se queda donde escucha, por si no llega a encontrar la red en el otro canal
-            let destino = if ronda <= 2 { elegido } else { l.canal() };
-            if self.canal != l.canal() || !self.vivo() {
-                self.pasar_a_canal(l.canal())?;
+            if self.canal != canal || !self.vivo() {
+                if let Err(e) = self.pasar_a_canal(canal) {
+                    eprintln!("[drcd/wowl] {e}"); // p. ej. un canal que no permite el país
+                    continue;
+                }
+                // Despierto por la llamada anterior, puede entrar justo ahora
+                if self.conectado_antes_de(Duration::from_millis(300), running) {
+                    RECIEN_ELEGIDO.store(self.canal, Ordering::SeqCst);
+                    return Ok(format!("El GamePad se ha encendido (canal {})", self.canal));
+                }
             }
-            let oida = wowl::llamar_desde_ap(&self.red.iface, &l)?;
-            if oida && destino != l.canal() {
+            wowl::llamar_desde_ap(&self.red.iface, &l, canal)?;
+            if destino != canal {
                 self.pasar_a_canal(destino)?;
             }
-            if self.conectado_antes_de(Duration::from_secs(if oida { 15 } else { 5 }), running) {
+            if self.conectado_antes_de(Duration::from_secs(segundos), running) {
                 RECIEN_ELEGIDO.store(self.canal, Ordering::SeqCst);
                 return Ok(format!("El GamePad se ha encendido (canal {})", self.canal));
             }

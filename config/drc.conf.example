@@ -37,6 +37,17 @@ WIFI_REGDOM="US"
 WIFI_CHANNEL=36
 # Candidatos para «auto», en orden de preferencia a igualdad (por defecto los no DFS: 36 40 44 48 149 153 157 161).
 #DRC_CHANNELS="36 40 44 48 149 153 157 161"
+# Orden de los canales donde drcd llama al mando dormido para encenderlo. Dormido solo escucha en el de su última sesión,
+# que «ultimo» representa (el anotado por este equipo); los demás sirven si después lo usó otro. Conviene poner pocos: en
+# modo monitor cada uno puede tardar unos 3 s. Vacío = automático: el último y luego los de DRC_CHANNELS (en modo monitor
+# solo hasta el 48, y a veces uno antes del último, porque el adaptador tiene que pasar por otro canal).
+#DRC_CANALES_ENCENDER="ultimo 36 40"
+# Canal al que pasar el mando antes de dormirlo al cerrar drcd (unos 3 s más), juegue en el que juegue. Con el mismo en todos los
+# equipos que lo comparten, se le llama a la primera. Con su botón POWER no da tiempo: se duerme donde esté, igual que
+# si esto está vacío. El adaptador tiene que
+# saber cambiar de canal en marcha (CSA): rtw89 lo hace; ath11k (QCA6390), solo con el driver parcheado: sin él, el mando
+# se va y habrá que pulsar POWER.
+#DRC_CANAL_DORMIR=36
 # Orden que imprime líneas «canal valor» (0 limpio .. 1 inutilizable) para sumar al puntaje, p. ej. la interferencia
 # del módem de un teléfono.
 #DRC_CHANNEL_PENALTY_CMD=""

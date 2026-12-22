@@ -196,13 +196,13 @@ fn pin_aceptado(respuesta: &str, pin: &str) -> bool {
 }
 
 /// Socket de control de hostapd.
-struct Control {
+pub struct Control {
     s: UnixDatagram,
     ruta: PathBuf,
 }
 
 impl Control {
-    fn abrir(iface: &str, nombre: &str) -> std::io::Result<Self> {
+    pub fn abrir(iface: &str, nombre: &str) -> std::io::Result<Self> {
         let ruta = PathBuf::from(format!("{DIR_TRABAJO}/ctrl_{nombre}_{}", std::process::id()));
         let _ = fs::remove_file(&ruta);
         let c = Self { s: UnixDatagram::bind(&ruta)?, ruta };
@@ -217,7 +217,7 @@ impl Control {
         Some(String::from_utf8_lossy(&b[..n]).into_owned())
     }
 
-    fn orden(&self, texto: &str) -> Option<String> {
+    pub fn orden(&self, texto: &str) -> Option<String> {
         self.s.send(texto.as_bytes()).ok()?;
         self.recibir(Duration::from_secs(1))
     }

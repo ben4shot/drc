@@ -85,7 +85,8 @@ class CmdClient : public ThreadedEventMachine {
   std::unique_ptr<UdpClient> udp_client_;
   std::unique_ptr<UdpServer> udp_server_;
 
-  std::mutex state_mutex_;
+  // Protege también cada CmdState: lo tocan el hilo que pregunta, el que recibe y el de los plazos.
+  std::recursive_mutex state_mutex_;
   u16 seqid_;
   std::map<u16, CmdState> cmd_in_flight_;
 };

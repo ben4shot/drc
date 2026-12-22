@@ -3,6 +3,7 @@
 //! Al conectarse el mando se guarda su clave; al salir, drcd lo deja en reposo con la radio escuchando (`dormir`), y la
 //! siguiente sesión lo despierta (`despertar`) antes de levantar el punto de acceso.
 
+use std::collections::HashMap;
 use std::ffi::{c_int, c_void};
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -16,7 +17,6 @@ use crate::ap::{run_quiet, salida, DIR_VINCULACION};
 use crate::ffi::DrcStreamer;
 use crate::vincular::escribir_privado;
 
-/// Mismo formato que `drc_wowl.py`.
 const CONF: &str = "wowl.conf";
 /// Existe si drcd dejó el mando dormido; contiene el canal en el que escucha.
 const DORMIDO: &str = "mando_dormido";
@@ -283,6 +283,59 @@ pub fn guardar_clave(s: &DrcStreamer, mac_mando: &str, intentos: u32) -> bool {
     false
 }
 
+/// El canal de `DRC_CANAL_DORMIR`, si hay que pasar a él antes de dormir el mando.
+fn canal_para_dormir(conf: &HashMap<String, String>, actual: u32) -> Option<u32> {
+    conf.get("DRC_CANAL_DORMIR")?.trim().parse().ok().filter(|c| *c >= 36 && *c != actual)
+}
+
+/// Antes de dormir el mando lleva la red al canal de `DRC_CANAL_DORMIR` y lo hace reconectarse ahí: dormido escucha en el
+/// canal donde se asoció, aunque después haya seguido un cambio anunciado en las balizas (CSA). Son unos 3 s. `responde`
+/// dice si llegan informes del mando. Devuelve el canal donde escuchará.
+pub fn mudar_para_dormir(
+    iface: &str,
+    conf: &HashMap<String, String>,
+    actual: u32,
+    mando: &str,
+    responde: impl Fn() -> bool,
+) -> u32 {
+    let Some(canal) = canal_para_dormir(conf, actual) else { return actual };
+    let hasta = |ms: u64, f: &dyn Fn() -> bool| {
+        let limite = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < limite {
+            if f() {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        false
+    };
+    let control = crate::vincular::Control::abrir(iface, "canal").ok();
+    let orden = |t: &str| control.as_ref().and_then(|c| c.orden(t)).is_some_and(|r| r.trim() == "OK");
+    if !orden(&format!("CHAN_SWITCH 3 {}", crate::canal::freq_de_canal(canal))) {
+        eprintln!("[drcd/wowl] Aviso: el adaptador no admite pasar al canal {canal}; el GamePad se duerme en el {actual}");
+        return actual;
+    }
+    let puesto = || salida("iw", &["dev", iface, "info"]).and_then(|t| canal_puesto(&t)) == Some(canal);
+    if !hasta(1500, &puesto) {
+        eprintln!("[drcd/wowl] Aviso: el adaptador no completó el paso al canal {canal}; quita DRC_CANAL_DORMIR");
+        return actual;
+    }
+    anotar_canal(canal);
+    thread::sleep(Duration::from_millis(200)); // que el mando llegue también
+    if !orden(&format!("DISASSOCIATE {mando}")) {
+        return actual;
+    }
+    hasta(500, &|| !en_el_ap(iface));
+    let volvio = hasta(5000, &|| en_el_ap(iface));
+    hasta(700, &|| !responde()); // el último informe de antes aún puede contar como válido
+    if volvio && hasta(4000, &responde) {
+        eprintln!("[drcd/wowl] ({}) GamePad pasado al canal {canal}", crate::sys::t());
+    } else {
+        eprintln!("[drcd/wowl] Aviso: el GamePad no volvió en el canal {canal}");
+    }
+    canal
+}
+
 /// Apaga el mando dejando su radio a la escucha. (4,0x01) con 5 = reposo con WoWL; el 6 y su botón lo apagan del todo.
 /// `conectado` dice si sigue asociado: no se quita el AP hasta que se va (o pasan 2 s).
 pub fn dormir(s: &DrcStreamer, canal: u32, conectado: impl Fn() -> bool) {
@@ -295,6 +348,36 @@ pub fn dormir(s: &DrcStreamer, canal: u32, conectado: impl Fn() -> bool) {
         thread::sleep(Duration::from_millis(100));
     }
     thread::sleep(Duration::from_millis(300));
+}
+
+/// El orden de `DRC_CANALES_ENCENDER` (canales de 5 GHz y «ultimo», el anotado), sin repetir. Si falta el anotado, va al
+/// final. `None` = sin configurar.
+fn orden_configurado(conf: &HashMap<String, String>, anotado: u32) -> Option<Vec<u32>> {
+    let mut v: Vec<u32> = Vec::new();
+    for x in conf.get("DRC_CANALES_ENCENDER")?.split(|c: char| c == ',' || c.is_whitespace()).filter(|x| !x.is_empty()) {
+        let c = if x == "ultimo" { Some(anotado) } else { x.parse().ok().filter(|c| *c >= 36) };
+        match c {
+            Some(c) if !v.contains(&c) => v.push(c),
+            Some(_) => {}
+            None => eprintln!("[drcd/wowl] Aviso: DRC_CANALES_ENCENDER: «{x}» no es un canal de 5 GHz ni «ultimo»"),
+        }
+    }
+    if v.is_empty() {
+        return None;
+    }
+    if !v.contains(&anotado) {
+        v.push(anotado);
+    }
+    Some(v)
+}
+
+/// En qué canales llamar al mando desde un AP. Dormido solo escucha en el de su última sesión: el anotado, salvo que
+/// después lo usara otro equipo.
+pub fn orden_de_llamada(conf: &HashMap<String, String>, anotado: u32) -> Vec<u32> {
+    orden_configurado(conf, anotado).unwrap_or_else(|| {
+        let otros = crate::canal::candidatos_de_conf(conf).into_iter().filter(|c| *c != anotado);
+        [anotado].into_iter().chain(otros).collect()
+    })
 }
 
 impl Llamada {
@@ -325,14 +408,9 @@ fn en_el_ap(iface: &str) -> bool {
     salida("iw", &["dev", iface, "station", "dump"]).is_some_and(|t| t.contains("Station "))
 }
 
-/// Tramas confirmadas por el mando según `iw station get`.
-fn confirmadas(st: &str) -> u32 {
-    let dato = |k: &str| st.lines().find_map(|x| x.trim().strip_prefix(k)?.trim().parse::<u32>().ok()).unwrap_or(0);
-    dato("tx packets:").saturating_sub(dato("tx failed:"))
-}
-
-/// Una ráfaga de llamada desde el AP `iface`, ya levantado en el canal donde escucha. `Ok(true)` = la ha confirmado.
-pub fn llamar_desde_ap(iface: &str, l: &Llamada) -> Result<bool, String> {
+/// Una ráfaga de llamada desde el AP `iface`, ya levantado en el canal `canal`. No se sabe si la oye: ath11k da por
+/// confirmadas casi todas las tramas aunque el mando esté en otro canal (2026-12-22).
+pub fn llamar_desde_ap(iface: &str, l: &Llamada, canal: u32) -> Result<(), String> {
     let ifindex: u32 = fs::read_to_string(format!("/sys/class/net/{iface}/ifindex"))
         .ok()
         .and_then(|t| t.trim().parse().ok())
@@ -348,21 +426,18 @@ pub fn llamar_desde_ap(iface: &str, l: &Llamada) -> Result<bool, String> {
     fs::write(LLAMANDO, "").map_err(|e| format!("{LLAMANDO}: {e}"))?;
     // Alta nueva en cada ronda: la clave vuelve a PN = 1
     let alta = nl.alta(ifindex, &l.mando, &l.clave);
-    let mut n = 0;
     if alta.is_ok() {
+        eprintln!("[drcd/wowl] ({}) Llamando al GamePad en el canal {canal}", crate::sys::t());
         for _ in 0..30 {
             let _ = s.write(&t);
             thread::sleep(Duration::from_millis(4));
         }
         thread::sleep(Duration::from_millis(400)); // que salga la cola antes de la baja
-        n = confirmadas(&salida("iw", &["dev", iface, "station", "get", &mac_txt(&l.mando)]).unwrap_or_default());
-        eprintln!("[drcd/wowl] ({}) Llamada en el canal {}: {n} de 30 tramas confirmadas", crate::sys::t(), l.canal);
     }
     nl.baja(ifindex, &l.mando);
     thread::sleep(Duration::from_millis(300)); // quien esté leyendo la lista de estaciones aún ve la marca
     drop(marca);
-    alta?;
-    Ok(n > 0)
+    alta
 }
 
 // `drcd --encender` se lo pide a quien tiene la red levantada (`ApGuard::wait_for_gamepad`), que es quien puede cambiarla
@@ -436,7 +511,7 @@ pub fn encender() -> Result<String, String> {
     let _ = fs::remove_file(RESPUESTA);
     fs::write(PETICION, "").map_err(|e| format!("{PETICION}: {e}"))?;
     let inicio = Instant::now();
-    while inicio.elapsed() < Duration::from_secs(100) {
+    while inicio.elapsed() < Duration::from_secs(180) {
         thread::sleep(Duration::from_millis(200));
         if let Ok(r) = fs::read_to_string(RESPUESTA) {
             if let Some((bien, texto)) = r.split_once(' ') {
@@ -505,40 +580,95 @@ impl Drop for Monitor<'_> {
 
 /// Pasa `iface` a monitor en `canal` y la abre; `None` si no admite ese modo. Quien llama tiene ya un `Monitor`.
 pub fn en_monitor(iface: &str, canal: u32, espera_ms: i64) -> Result<Option<File>, String> {
+    if !pasar_a_monitor(iface) {
+        return Ok(None);
+    }
+    poner_canal(iface, canal_previo(canal));
+    poner_canal(iface, canal);
+    abrir(iface, espera_ms).map(Some)
+}
+
+/// rtw89 vuelve al canal 1 al reiniciar la interfaz y no aplica el que cree tener ya: hay que pasar antes por otro.
+fn canal_previo(canal: u32) -> u32 {
+    if canal == 36 { 40 } else { 36 }
+}
+
+/// `false` si el adaptador no puede usar ese canal (o el país no lo permite). Con rtw89 cada cambio cuesta unos 2,5 s.
+fn poner_canal(iface: &str, canal: u32) -> bool {
+    salida("iw", &["dev", iface, "set", "channel", &canal.to_string()]).is_some()
+}
+
+fn pasar_a_monitor(iface: &str) -> bool {
     run_quiet("ip", &["link", "set", iface, "down"]);
     run_quiet("iw", &["dev", iface, "set", "type", "monitor"]);
     run_quiet("iw", &["dev", iface, "set", "monitor", "control", "otherbss"]);
     run_quiet("ip", &["link", "set", iface, "up"]);
     // 803 = ARPHRD_IEEE80211_RADIOTAP. Sin monitor, la trama saldría como un paquete Ethernet cualquiera
-    if fs::read_to_string(format!("/sys/class/net/{iface}/type")).map(|t| t.trim() != "803").unwrap_or(true) {
-        return Ok(None);
-    }
-    // Pasar por otro canal: rtw89 vuelve al 1 al reiniciar la interfaz y no aplica el que cree tener ya
-    let otro = if canal == 36 { "40" } else { "36" };
-    run_quiet("iw", &["dev", iface, "set", "channel", otro]);
-    run_quiet("iw", &["dev", iface, "set", "channel", &canal.to_string()]);
-    abrir(iface, espera_ms).map(Some)
+    fs::read_to_string(format!("/sys/class/net/{iface}/type")).is_ok_and(|t| t.trim() == "803")
 }
 
-/// Emite la ráfaga hasta que el mando la confirma. `Ok(false)` = no contesta (no estaba escuchando).
-/// `iface` ya tiene que estar fuera de NetworkManager.
-pub fn despertar(iface: &str, l: &Llamada, corriendo: &AtomicBool) -> Result<bool, String> {
-    let _mon = Monitor(iface);
-    let mut s = en_monitor(iface, l.canal, 10)?.ok_or_else(|| format!("{iface} no admite el modo monitor"))?;
-    eprintln!("[drcd/wowl] ({}) Emitiendo la trama en el canal {}", crate::sys::t(), l.canal);
+/// Lo mismo en modo monitor, donde cada cambio es lento. `puesto` es el canal en que ya cree estar el adaptador: si es el
+/// anotado hay que pisar otro antes, y se aprovecha para llamar en él. De los demás, sin configurar, solo los bajos.
+fn orden_en_monitor(conf: &HashMap<String, String>, anotado: u32, puesto: Option<u32>) -> Vec<u32> {
+    orden_configurado(conf, anotado).unwrap_or_else(|| {
+        let mut v = if puesto == Some(anotado) { vec![canal_previo(anotado), anotado] } else { vec![anotado] };
+        for c in crate::canal::candidatos_de_conf(conf) {
+            if c <= 48 && !v.contains(&c) {
+                v.push(c);
+            }
+        }
+        v
+    })
+}
 
-    let limite = Instant::now() + Duration::from_secs(5);
+/// El canal de `iw dev X info`.
+fn canal_puesto(info: &str) -> Option<u32> {
+    info.lines().find_map(|l| l.trim().strip_prefix("channel ")?.split(' ').next()?.parse().ok())
+}
+
+/// Llama al mando hasta que lo confirma. `Ok(false)` = no contesta (no estaba escuchando).
+/// `iface` ya tiene que estar fuera de NetworkManager.
+pub fn despertar(iface: &str, l: &Llamada, conf: &HashMap<String, String>, corriendo: &AtomicBool) -> Result<bool, String> {
+    let _mon = Monitor(iface);
+    if !pasar_a_monitor(iface) {
+        return Err(format!("{iface} no admite el modo monitor"));
+    }
+    let puesto = salida("iw", &["dev", iface, "info"]).and_then(|t| canal_puesto(&t));
+    let orden = orden_en_monitor(conf, l.canal, puesto);
+    if puesto.is_some() && puesto == orden.first().copied() {
+        poner_canal(iface, canal_previo(orden[0]));
+    }
+    let mut seq = 0u16;
+    for canal in orden {
+        if !corriendo.load(Ordering::Relaxed) {
+            break;
+        }
+        if !poner_canal(iface, canal) {
+            continue; // se seguiría emitiendo en el anterior
+        }
+        eprintln!("[drcd/wowl] ({}) Llamando al GamePad en el canal {canal}", crate::sys::t());
+        let mut s = abrir(iface, 10)?;
+        let plazo = Duration::from_millis(if canal == l.canal { 2500 } else { 800 });
+        if rafaga(&mut s, l, plazo, &mut seq, corriendo) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Emite en el canal actual hasta que el mando confirma o pasa `plazo`.
+fn rafaga(s: &mut File, l: &Llamada, plazo: Duration, seq: &mut u16, corriendo: &AtomicBool) -> bool {
+    let limite = Instant::now() + plazo;
     let mut fin = limite;
     let mut confirmada = false;
     let mut buf = [0u8; 4096];
-    let mut seq = 0u16;
     while Instant::now() < fin && corriendo.load(Ordering::Relaxed) {
         let mut p = vec![0, 0, 8, 0, 0, 0, 0, 0]; // radiotap vacío: la tasa la pone el driver
-        p.extend(trama(l, seq));
+        p.extend(trama(l, *seq));
         for _ in 0..16 {
             let _ = s.write(&p); // ENOBUFS si la cola se llena: siguen las demás copias
         }
-        seq += 1;
+        *seq = seq.wrapping_add(1);
         let escucha = Instant::now() + Duration::from_millis(80);
         while Instant::now() < escucha {
             if let Ok(n) = s.read(&mut buf) {
@@ -549,12 +679,36 @@ pub fn despertar(iface: &str, l: &Llamada, corriendo: &AtomicBool) -> Result<boo
             }
         }
     }
-    Ok(confirmada)
+    confirmada
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn orden_de_los_canales_al_encender() {
+        let conf = |t: &str| crate::config::parse_conf_str(t);
+        let c = conf("DRC_CHANNELS=\"36 40 44 48 149\"\n");
+        assert_eq!(orden_de_llamada(&c, 40), [40, 36, 44, 48, 149]);
+        assert_eq!(orden_en_monitor(&c, 40, Some(40)), [36, 40, 44, 48]);
+        assert_eq!(orden_en_monitor(&c, 36, Some(36)), [40, 36, 44, 48]);
+        assert_eq!(orden_en_monitor(&c, 40, Some(36)), [40, 36, 44, 48]);
+        assert_eq!(orden_en_monitor(&c, 149, None), [149, 36, 40, 44, 48]);
+        // Configurado, se respeta tal cual en los dos caminos
+        for (t, orden) in [("ultimo, 36 40", vec![44, 36, 40]), ("36 44 x 36", vec![36, 44]), ("36 40", vec![36, 40, 44])] {
+            let c = conf(&format!("DRC_CANALES_ENCENDER=\"{t}\"\n"));
+            assert_eq!(orden_de_llamada(&c, 44), orden);
+            assert_eq!(orden_en_monitor(&c, 44, Some(44)), orden);
+        }
+        assert_eq!(orden_de_llamada(&conf("DRC_CANALES_ENCENDER=\"\"\nDRC_CHANNELS=\"36\"\n"), 40), [40, 36]);
+        assert_eq!(canal_puesto("Interface x\n\ttype monitor\n\tchannel 36 (5180 MHz), width: 20\n"), Some(36));
+        assert_eq!(canal_puesto("Interface x\n\ttype monitor\n"), None);
+        assert_eq!(canal_para_dormir(&conf("DRC_CANAL_DORMIR=36\n"), 40), Some(36));
+        for t in ["DRC_CANAL_DORMIR=40\n", "DRC_CANAL_DORMIR=\n", "DRC_CANAL_DORMIR=6\n", ""] {
+            assert_eq!(canal_para_dormir(&conf(t), 40), None);
+        }
+    }
 
     fn l() -> Llamada {
         Llamada {
@@ -632,12 +786,5 @@ mod tests {
         assert_eq!(v("", s(6)), None);
         assert_eq!(v("boton", s(30)), Some(Peticion::Boton));
         assert_eq!(v("boton", s(61)), None);
-    }
-
-    #[test]
-    fn cuenta_las_tramas_confirmadas() {
-        assert_eq!(super::confirmadas("Station x\n\ttx packets:\t30\n\ttx failed:\t8\n"), 22);
-        assert_eq!(super::confirmadas("\ttx packets:\t30\n\ttx failed:\t30\n"), 0);
-        assert_eq!(super::confirmadas(""), 0);
     }
 }

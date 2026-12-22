@@ -28,6 +28,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <unistd.h>
 
@@ -84,7 +85,10 @@ class EventMachine {
   Event* NewEvent(int fd, int read_size, Event::CallbackType cb);
 
   int epoll_fd_;
-  std::map<int, std::unique_ptr<Event>> events_;
+  // Se crean y cancelan eventos desde otros hilos. No se retiene durante los callbacks: el evento en curso lo mantiene
+  // vivo su shared_ptr.
+  std::mutex events_mutex_;
+  std::map<int, std::shared_ptr<Event>> events_;
   TriggerableEvent* stop_evt_;
 };
 
