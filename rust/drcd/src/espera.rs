@@ -63,10 +63,10 @@ fn escuchar(s: &mut File, ap: &Mac, mando: &Mac, corriendo: &AtomicBool) -> Resu
 /// Da el mando por encendido mientras la sesión no escriba su propio estado (una vez por segundo). Quien ahorra energía
 /// con el mando apagado puede congelar el audio, y la sesión lo necesita antes de llegar a escribirlo.
 fn avisar_encendido() {
-    const ESTADO: &str = "/tmp/drc_status";
+    use crate::uinput::{escribir_estado, ESTADO};
     let edad = std::fs::metadata(ESTADO).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
     if edad.map_or(true, |e| e > Duration::from_millis(1500)) {
-        let _ = std::fs::write(ESTADO, "valid=1\n");
+        let _ = escribir_estado(ESTADO, "valid=1\n");
     }
 }
 

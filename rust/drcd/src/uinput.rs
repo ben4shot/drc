@@ -2,6 +2,7 @@ use std::ffi::{c_int, c_ulong};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::PermissionsExt;
 
 use crate::ffi::DrcInputC;
 
@@ -840,12 +841,34 @@ pub fn write_status_file(inp: &DrcInputC, volume: i32) {
         "valid={}\nbattery={}\npower={}\ncharging={}\nac={}\nslider={}\nvolume={}\n",
         inp.valid, inp.battery_charge, inp.power_status, charging as u8, ac as u8, inp.audio_volume, volume
     );
-    let _ = std::fs::write("/tmp/drc_status", text);
+    let _ = escribir_estado(ESTADO, &text);
+}
+
+pub const ESTADO: &str = "/tmp/drc_status";
+
+/// Lo leen programas de otros usuarios (el panel del escritorio, drc-app). Al reescribir un fichero se conservan sus
+/// permisos: si alguien lo creó cerrado seguiría así, por eso se ponen siempre.
+pub fn escribir_estado(ruta: &str, texto: &str) -> std::io::Result<()> {
+    let mut f = File::create(ruta)?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o644))?;
+    f.write_all(texto.as_bytes())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn el_estado_queda_legible_aunque_ya_existiera_cerrado() {
+        let r = std::env::temp_dir().join(format!("drcd_estado_{}", std::process::id()));
+        std::fs::write(&r, "viejo, y mas largo que el nuevo\n").unwrap();
+        std::fs::set_permissions(&r, std::fs::Permissions::from_mode(0o600)).unwrap();
+        escribir_estado(r.to_str().unwrap(), "valid=1\n").unwrap();
+        let modo = std::fs::metadata(&r).unwrap().permissions().mode() & 0o777;
+        let texto = std::fs::read_to_string(&r).unwrap();
+        let _ = std::fs::remove_file(&r);
+        assert_eq!((modo, texto.as_str()), (0o644, "valid=1\n"));
+    }
 
     #[test]
     fn sesgo_giro_quieto_y_en_movimiento() {
